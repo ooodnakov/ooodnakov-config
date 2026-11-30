@@ -21,20 +21,20 @@
 # To add a dep: append [[deps]] block. Run `oooconf lock` after changes.
 
 [managed-tools]
-oh-my-zsh = { repo = "https://github.com/ohmyzsh/ohmyzsh.git", ref = "60c9a7a839b790cd905d0fd4419435124fd1bdc0" }
+oh-my-zsh = { repo = "https://github.com/ohmyzsh/ohmyzsh.git", ref = "f8277e5043302a15094bedffcaca48e497fbcbac" }
 zsh-autosuggestions = { repo = "https://github.com/zsh-users/zsh-autosuggestions.git", ref = "85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5" }
-zsh-syntax-highlighting = { repo = "https://github.com/zsh-users/zsh-syntax-highlighting.git", ref = "0bfcb582e71d3abe604ce67bc0fe5a21f377507e" }
+zsh-syntax-highlighting = { repo = "https://github.com/zsh-users/zsh-syntax-highlighting.git", ref = "e6683f20e5c38d3e5447f45845d04ddda75d0f23" }
 zsh-history-substring-search = { repo = "https://github.com/zsh-users/zsh-history-substring-search.git", ref = "a0bdb0d47dbaba31dba2db7af8c48a5d9c74049a" }
 zsh-autocomplete = { repo = "https://github.com/marlonrichert/zsh-autocomplete.git", ref = "77706d4cf24866bf62b865d97e9ef7d8bc38bd6e" }
-zsh-fzf-unified = { repo = "https://github.com/ooodnakov/zsh-fzf-unified.git", ref = "6dc5cda6c0e0945bece1cabfc44b0e9b66994e60" }
-forgit = { repo = "https://github.com/wfxr/forgit.git", ref = "af6c459f3f2b2a72372ea6c2044b91e45c893573" }
+zsh-fzf-unified = { repo = "https://github.com/ooodnakov/zsh-fzf-unified.git", ref = "333db226a6494631d7dc9361eb572be072399487" }
+forgit = { repo = "https://github.com/wfxr/forgit.git", ref = "b9cf76a218dae1867b81f61eb3cdb3212302dd5c" }
 you-should-use = { repo = "https://github.com/MichaelAquilina/zsh-you-should-use.git", ref = "5f3d129864ee4505043d88c3486224f1d75b692e" }
 s3cmd = { repo = "https://github.com/FFKL/s3cmd-zsh-plugin.git", ref = "97945760736bee4fd79eb3d357e48bd55d0ee60c" }
-powerlevel10k = { repo = "https://github.com/romkatv/powerlevel10k.git", ref = "d05a1b00f9a61f9578bf9dc19b8451942dde8734" }
+powerlevel10k = { repo = "https://github.com/romkatv/powerlevel10k.git", ref = "50a35cc8d9f1488d18fb8aea6cddcfc31189cc9f" }
 auto-uv-env = { repo = "https://github.com/ashwch/auto-uv-env.git", ref = "7bc8c17b4c7e0e34f170c1c940abfd184a3c15f0" }
 k = { repo = "https://github.com/supercrabtree/k.git", ref = "e2bfbaf3b8ca92d6ffc4280211805ce4b8a8c19e" }
 marker = { repo = "https://github.com/jotyGill/marker.git", ref = "0f1fad95e9c3268c3077bc9d2c94ec6c58ab76a5" }
-todo-txt = { repo = "https://github.com/todotxt/todo.txt-cli.git", ref = "4a140a370c952ff019a829ef677949849292012b" }
+todo-txt = { repo = "https://github.com/todotxt/todo.txt-cli.git", ref = "2551c2dbcd2b778f387e52eb44fdd55ef9489eff" }
 
 [defaults]
 state_home = "~/.local/state/ooodnakov-config"

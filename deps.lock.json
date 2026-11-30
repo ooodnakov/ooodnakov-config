@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-11-17T19:39:59+00:00",
+  "generated_at_utc": "2026-11-30T18:36:55+00:00",
   "source": "scripts/optional-deps.toml",
   "dependencies": [
     {
@@ -10,7 +10,7 @@
     {
       "name": "forgit",
       "repo": "https://github.com/wfxr/forgit.git",
-      "ref": "af6c459f3f2b2a72372ea6c2044b91e45c893573"
+      "ref": "b9cf76a218dae1867b81f61eb3cdb3212302dd5c"
     },
     {
       "name": "k",
@@ -25,12 +25,12 @@
     {
       "name": "oh-my-zsh",
       "repo": "https://github.com/ohmyzsh/ohmyzsh.git",
-      "ref": "60c9a7a839b790cd905d0fd4419435124fd1bdc0"
+      "ref": "f8277e5043302a15094bedffcaca48e497fbcbac"
     },
     {
       "name": "powerlevel10k",
       "repo": "https://github.com/romkatv/powerlevel10k.git",
-      "ref": "d05a1b00f9a61f9578bf9dc19b8451942dde8734"
+      "ref": "50a35cc8d9f1488d18fb8aea6cddcfc31189cc9f"
     },
     {
       "name": "s3cmd",
@@ -40,7 +40,7 @@
     {
       "name": "todo-txt",
       "repo": "https://github.com/todotxt/todo.txt-cli.git",
-      "ref": "4a140a370c952ff019a829ef677949849292012b"
+      "ref": "2551c2dbcd2b778f387e52eb44fdd55ef9489eff"
     },
     {
       "name": "you-should-use",
@@ -60,7 +60,7 @@
     {
       "name": "zsh-fzf-unified",
       "repo": "https://github.com/ooodnakov/zsh-fzf-unified.git",
-      "ref": "6dc5cda6c0e0945bece1cabfc44b0e9b66994e60"
+      "ref": "333db226a6494631d7dc9361eb572be072399487"
     },
     {
       "name": "zsh-history-substring-search",
@@ -70,7 +70,7 @@
     {
       "name": "zsh-syntax-highlighting",
       "repo": "https://github.com/zsh-users/zsh-syntax-highlighting.git",
-      "ref": "0bfcb582e71d3abe604ce67bc0fe5a21f377507e"
+      "ref": "e6683f20e5c38d3e5447f45845d04ddda75d0f23"
     }
   ],
   "artifacts": [

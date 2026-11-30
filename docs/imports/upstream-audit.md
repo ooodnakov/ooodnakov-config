@@ -116,22 +116,21 @@ Remote shell files contained secrets. Those were inspected for migration risk bu
 
 ## Automated Pin Checks
 
-Last checked (UTC): `2026-10-08T21:29:13+00:00`
+Last checked (UTC): `2026-11-30T18:36:55+00:00`
 
 | Dependency | Status | Current ref | Latest HEAD |
 | --- | --- | --- | --- |
 | `auto-uv-env` | `up-to-date` | `7bc8c17b4c7e0e34f170c1c940abfd184a3c15f0` | `7bc8c17b4c7e0e34f170c1c940abfd184a3c15f0` |
-| `forgit` | `up-to-date` | `af6c459f3f2b2a72372ea6c2044b91e45c893573` | `af6c459f3f2b2a72372ea6c2044b91e45c893573` |
-| `fzf-tab` | `up-to-date` | `24105b15714bfec37989ed5c5b6e60f572253019` | `24105b15714bfec37989ed5c5b6e60f572253019` |
+| `forgit` | `up-to-date` | `b9cf76a218dae1867b81f61eb3cdb3212302dd5c` | `b9cf76a218dae1867b81f61eb3cdb3212302dd5c` |
 | `k` | `up-to-date` | `e2bfbaf3b8ca92d6ffc4280211805ce4b8a8c19e` | `e2bfbaf3b8ca92d6ffc4280211805ce4b8a8c19e` |
 | `marker` | `up-to-date` | `0f1fad95e9c3268c3077bc9d2c94ec6c58ab76a5` | `0f1fad95e9c3268c3077bc9d2c94ec6c58ab76a5` |
-| `oh-my-zsh` | `up-to-date` | `60c9a7a839b790cd905d0fd4419435124fd1bdc0` | `60c9a7a839b790cd905d0fd4419435124fd1bdc0` |
-| `powerlevel10k` | `up-to-date` | `d05a1b00f9a61f9578bf9dc19b8451942dde8734` | `d05a1b00f9a61f9578bf9dc19b8451942dde8734` |
+| `oh-my-zsh` | `up-to-date` | `f8277e5043302a15094bedffcaca48e497fbcbac` | `f8277e5043302a15094bedffcaca48e497fbcbac` |
+| `powerlevel10k` | `up-to-date` | `50a35cc8d9f1488d18fb8aea6cddcfc31189cc9f` | `50a35cc8d9f1488d18fb8aea6cddcfc31189cc9f` |
 | `s3cmd` | `up-to-date` | `97945760736bee4fd79eb3d357e48bd55d0ee60c` | `97945760736bee4fd79eb3d357e48bd55d0ee60c` |
-| `todo-txt` | `up-to-date` | `4a140a370c952ff019a829ef677949849292012b` | `4a140a370c952ff019a829ef677949849292012b` |
+| `todo-txt` | `up-to-date` | `2551c2dbcd2b778f387e52eb44fdd55ef9489eff` | `2551c2dbcd2b778f387e52eb44fdd55ef9489eff` |
 | `you-should-use` | `up-to-date` | `5f3d129864ee4505043d88c3486224f1d75b692e` | `5f3d129864ee4505043d88c3486224f1d75b692e` |
 | `zsh-autocomplete` | `up-to-date` | `77706d4cf24866bf62b865d97e9ef7d8bc38bd6e` | `77706d4cf24866bf62b865d97e9ef7d8bc38bd6e` |
 | `zsh-autosuggestions` | `up-to-date` | `85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5` | `85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5` |
-| `zsh-fzf-history-search` | `up-to-date` | `4b8826cfa64d1495237c1f6506f274e4cde1e0b3` | `4b8826cfa64d1495237c1f6506f274e4cde1e0b3` |
+| `zsh-fzf-unified` | `up-to-date` | `333db226a6494631d7dc9361eb572be072399487` | `333db226a6494631d7dc9361eb572be072399487` |
 | `zsh-history-substring-search` | `up-to-date` | `a0bdb0d47dbaba31dba2db7af8c48a5d9c74049a` | `a0bdb0d47dbaba31dba2db7af8c48a5d9c74049a` |
-| `zsh-syntax-highlighting` | `up-to-date` | `0bfcb582e71d3abe604ce67bc0fe5a21f377507e` | `0bfcb582e71d3abe604ce67bc0fe5a21f377507e` |
+| `zsh-syntax-highlighting` | `up-to-date` | `e6683f20e5c38d3e5447f45845d04ddda75d0f23` | `e6683f20e5c38d3e5447f45845d04ddda75d0f23` |

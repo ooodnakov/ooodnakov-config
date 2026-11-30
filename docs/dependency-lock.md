@@ -2,24 +2,24 @@
 
 Generated from `scripts/optional-deps.toml` managed tool refs.
 
-Generated at (UTC): `2026-11-17T19:39:59+00:00`
+Generated at (UTC): `2026-11-30T18:36:55+00:00`
 
 | Dependency | Repository | Pinned ref |
 | --- | --- | --- |
 | `auto-uv-env` | `https://github.com/ashwch/auto-uv-env.git` | `7bc8c17b4c7e0e34f170c1c940abfd184a3c15f0` |
-| `forgit` | `https://github.com/wfxr/forgit.git` | `af6c459f3f2b2a72372ea6c2044b91e45c893573` |
+| `forgit` | `https://github.com/wfxr/forgit.git` | `b9cf76a218dae1867b81f61eb3cdb3212302dd5c` |
 | `k` | `https://github.com/supercrabtree/k.git` | `e2bfbaf3b8ca92d6ffc4280211805ce4b8a8c19e` |
 | `marker` | `https://github.com/jotyGill/marker.git` | `0f1fad95e9c3268c3077bc9d2c94ec6c58ab76a5` |
-| `oh-my-zsh` | `https://github.com/ohmyzsh/ohmyzsh.git` | `60c9a7a839b790cd905d0fd4419435124fd1bdc0` |
-| `powerlevel10k` | `https://github.com/romkatv/powerlevel10k.git` | `d05a1b00f9a61f9578bf9dc19b8451942dde8734` |
+| `oh-my-zsh` | `https://github.com/ohmyzsh/ohmyzsh.git` | `f8277e5043302a15094bedffcaca48e497fbcbac` |
+| `powerlevel10k` | `https://github.com/romkatv/powerlevel10k.git` | `50a35cc8d9f1488d18fb8aea6cddcfc31189cc9f` |
 | `s3cmd` | `https://github.com/FFKL/s3cmd-zsh-plugin.git` | `97945760736bee4fd79eb3d357e48bd55d0ee60c` |
-| `todo-txt` | `https://github.com/todotxt/todo.txt-cli.git` | `4a140a370c952ff019a829ef677949849292012b` |
+| `todo-txt` | `https://github.com/todotxt/todo.txt-cli.git` | `2551c2dbcd2b778f387e52eb44fdd55ef9489eff` |
 | `you-should-use` | `https://github.com/MichaelAquilina/zsh-you-should-use.git` | `5f3d129864ee4505043d88c3486224f1d75b692e` |
 | `zsh-autocomplete` | `https://github.com/marlonrichert/zsh-autocomplete.git` | `77706d4cf24866bf62b865d97e9ef7d8bc38bd6e` |
 | `zsh-autosuggestions` | `https://github.com/zsh-users/zsh-autosuggestions.git` | `85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5` |
-| `zsh-fzf-unified` | `https://github.com/ooodnakov/zsh-fzf-unified.git` | `6dc5cda6c0e0945bece1cabfc44b0e9b66994e60` |
+| `zsh-fzf-unified` | `https://github.com/ooodnakov/zsh-fzf-unified.git` | `333db226a6494631d7dc9361eb572be072399487` |
 | `zsh-history-substring-search` | `https://github.com/zsh-users/zsh-history-substring-search.git` | `a0bdb0d47dbaba31dba2db7af8c48a5d9c74049a` |
-| `zsh-syntax-highlighting` | `https://github.com/zsh-users/zsh-syntax-highlighting.git` | `0bfcb582e71d3abe604ce67bc0fe5a21f377507e` |
+| `zsh-syntax-highlighting` | `https://github.com/zsh-users/zsh-syntax-highlighting.git` | `e6683f20e5c38d3e5447f45845d04ddda75d0f23` |
 
 ## Verified release artifacts
 
