@@ -84,6 +84,7 @@ function chip(label, action, t, danger = false) {
 
 export default class Artifacts extends View {
   init(_props, cx) {
+    this.bare = Boolean(_props?.bare);
     this.focus = null;
     this.folder = null;
     this.data = null;
@@ -328,8 +329,8 @@ export default class Artifacts extends View {
     const t = theme();
     const artifacts = this.data?.artifacts ?? [];
     const selected = artifacts.find((artifact) => artifact.id === this.selected);
-    return v_flex().id("oo-artifacts").size_full().min_h(0).rounded(10).overflow_hidden()
-      .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+    return v_flex().id("oo-artifacts").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .when(!this.bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .when(!selected, (el) => el
         .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
           .child(div().font_semibold().child("Artifacts"))

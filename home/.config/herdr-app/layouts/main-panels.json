@@ -411,14 +411,20 @@
                           "id": "oo-tasks",
                           "type": "block",
                           "content": {
-                            "mod": "oo-tasks"
+                            "mod": "oo-tasks",
+                            "props": {
+                              "bare": true
+                            }
                           }
                         },
                         {
                           "id": "oo-artifacts",
                           "type": "block",
                           "content": {
-                            "mod": "oo-artifacts"
+                            "mod": "oo-artifacts",
+                            "props": {
+                              "bare": true
+                            }
                           }
                         },
                         {
