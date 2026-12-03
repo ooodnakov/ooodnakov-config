@@ -1,0 +1,78 @@
+--- sheet-tabs/main.js
++++ sheet-tabs-panels/main.js
+@@ -1,6 +1,6 @@
+ import { View, div, svg, image } from "gpui-kit";
+ import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
+-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings } from "herdr";
++import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
+ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+ 
+ 
+@@ -50,10 +50,27 @@
+ }
+ 
+ export default class Tabs extends View {
+-  init() {
++  init(_props, cx) {
+     this.pressed = null;
+     this.scroll = ScrollHandle.new();
+     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
++    // The tab row restores a space's panel only when its id is in this list.
++    if (!checking()) {
++      const enabled = shared("workspace.panels") ?? ["files", "changes"];
++      const merged = [...new Set([...enabled, "oo-tasks", "oo-artifacts", "oo-agent"])];
++      if (merged.length !== enabled.length) setShared("workspace.panels", merged);
++    }
++    // One key per panel: keys.json binds "sheet-tabs-panels.tasks" and
++    // "sheet-tabs-panels.artifacts" because opening a panel takes two commands
++    // (select the stack's child, then show the stack).
++    cx.spawn(async (cx) => {
++      for (;;) {
++        const name = (await nextCommand()).split(/[.:]/).pop();
++        const child = name === "tasks" ? "oo-tasks" : name === "artifacts" ? "oo-artifacts" : null;
++        if (child) this.showPanel(child, cx);
++        cx.notify();
++      }
++    });
+   }
+ 
+   savePanel(space, value) {
+@@ -183,8 +200,9 @@
+     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
+     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
+     // Keep room for the active tab before giving any of it to the panels.
+-    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);
+-    const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;
++    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0)
++      + (enabled.includes("oo-tasks") ? 64 : 0) + (enabled.includes("oo-artifacts") ? 84 : 0);
++    const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes" || panel === "oo-tasks" || panel === "oo-artifacts").length * 32;
+     const panelLabels = tabRoom >= 110 + panelWidths;
+     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
+     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
+@@ -200,7 +218,7 @@
+     const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
+     const sheetInk = sheetColor && inkOn(sheetColor);
+     const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
+-    const foot = side => svg(`mods/sheet-tabs/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
++    const foot = side => svg(`mods/sheet-tabs-panels/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
+     const item = (c, i) => {
+       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
+       const program = lead?.program;
+@@ -247,7 +265,7 @@
+         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
+         .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
+     };
+-    const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows && !compact ? 16 : 14);
++    const windowIcon = name => svg(`mods/sheet-tabs-panels/win-${name}.svg`).size(windows && !compact ? 16 : 14);
+     const captionSize = compact ? 20 : windows ? 28 : 22;
+     return h_flex().id("sheet-tab-row").relative().size_full().min_w(0).pl(left).pr(right)
+       .on_size_change(({ width }, cx) => {
+@@ -274,6 +292,8 @@
+       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
+         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
+         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
++        .when(panelIcons && enabled.includes("oo-tasks"), el => el.child(panelButton("oo-tasks", "Tasks", "mods/sheet-tabs-panels/tasks.svg")))
++        .when(panelIcons && enabled.includes("oo-artifacts"), el => el.child(panelButton("oo-artifacts", "Artifacts", "mods/sheet-tabs-panels/artifacts.svg")))
+         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
+           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
+           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))

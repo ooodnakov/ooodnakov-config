@@ -157,7 +157,7 @@ are linked:
 | `herdr-mod-oo-tasks` | `home/.config/herdr-app/mods/oo-tasks/` | `~/.config/herdr-app/mods/oo-tasks` |
 | `herdr-mod-oo-artifacts` | `home/.config/herdr-app/mods/oo-artifacts/` | `~/.config/herdr-app/mods/oo-artifacts` |
 | `herdr-mod-oo-agent-head` | `home/.config/herdr-app/mods/oo-agent-head/` | `~/.config/herdr-app/mods/oo-agent-head` |
-| `herdr-mod-tabs-panels` | `home/.config/herdr-app/mods/tabs-panels/` | `~/.config/herdr-app/mods/tabs-panels` |
+| `herdr-mod-sheet-tabs-panels` | `home/.config/herdr-app/mods/sheet-tabs-panels/` | `~/.config/herdr-app/mods/sheet-tabs-panels` |
 | `herdr-layout-tasks` | `home/.config/herdr-app/layouts/tasks.json` | `~/.config/herdr-app/layouts/tasks.json` |
 | `herdr-layout-tasks-preview` | `home/.config/herdr-app/layouts/tasks.svg` | `~/.config/herdr-app/layouts/tasks.svg` |
 | `herdr-layout-main-panels` | `home/.config/herdr-app/layouts/main-panels.json` | `~/.config/herdr-app/layouts/main-panels.json` |
@@ -176,8 +176,8 @@ stores a per-layout choice in `layouts/.state/`, which is app-written and never
 tracked. Add another managed theme as a new file plus a `[[links]]` entry.
 
 `keys.json` is the live key map copied into the repo, plus two global bindings:
-`alt-shift-t` sends `tabs-panels.tasks` and `alt-shift-a` sends
-`tabs-panels.artifacts`. One key runs one command and opening a panel takes two
+`alt-shift-t` sends `sheet-tabs-panels.tasks` and `alt-shift-a` sends
+`sheet-tabs-panels.artifacts`. One key runs one command and opening a panel takes two
 (`layout.select {stack: "panel-body", child}` then `layout.show {id: "panel"}`),
 so the tab-bar mod's `nextCommand()` loop does both, exactly like its Tasks and
 Artifacts buttons. The keys work in a layout that shows that bar
@@ -194,7 +194,7 @@ task's title and a `← Tasks` chip, fed by shared `oo-tasks.selected`) above a
 `{ "agent": "focused" }` block that shows the agent chosen with `agent.focus`, so
 a task's terminal can fill the panel. Reaching the
 panels from the top-right tab bar needs buttons there, so
-`tabs-panels` is a clone of the shipped `tabs` mod with two `panelButton` calls
+`sheet-tabs-panels` is a clone of the shipped `sheet-tabs` mod with two `panelButton` calls
 added (Tasks, Artifacts) and the `workspace.panels` merge in its `init` that keeps
 the tab bar's per-space panel restore aware of the new ids. The panels read the
 per-folder lists that `herdr-task` and `herdr-artifact` write under the root

@@ -107,9 +107,9 @@ source = "home/.config/herdr-app/mods/oo-agent-head"
 target = "{CONFIG_HOME}/herdr-app/mods/oo-agent-head"
 
 [[links]]
-key = "herdr-mod-tabs-panels"
-source = "home/.config/herdr-app/mods/tabs-panels"
-target = "{CONFIG_HOME}/herdr-app/mods/tabs-panels"
+key = "herdr-mod-sheet-tabs-panels"
+source = "home/.config/herdr-app/mods/sheet-tabs-panels"
+target = "{CONFIG_HOME}/herdr-app/mods/sheet-tabs-panels"
 
 [[links]]
 key = "herdr-layout-tasks"
@@ -122,7 +122,7 @@ source = "home/.config/herdr-app/layouts/tasks.svg"
 target = "{CONFIG_HOME}/herdr-app/layouts/tasks.svg"
 
 # A clone of Herdr's `main` with Tasks and Artifacts added to its panel stack;
-# its tab bar is the repo-owned tabs-panels clone, whose buttons open them.
+# its tab bar is the repo-owned sheet-tabs-panels clone, whose buttons open them.
 [[links]]
 key = "herdr-layout-main-panels"
 source = "home/.config/herdr-app/layouts/main-panels.json"

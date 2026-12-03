@@ -59,8 +59,8 @@
     "ctrl-shift-l": "layout.switch",
     "f2": "tab.rename",
     "shift-f2": "space.rename",
-    "alt-shift-t": "tabs-panels.tasks",
-    "alt-shift-a": "tabs-panels.artifacts"
+    "alt-shift-t": "sheet-tabs-panels.tasks",
+    "alt-shift-a": "sheet-tabs-panels.artifacts"
   },
   "terminal": {
     "ctrl-backspace": "send:\u0017",
