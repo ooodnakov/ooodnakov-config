@@ -1,10 +1,10 @@
 {
   "id": "root",
   "type": "row",
-  "background": "canvas",
+  "background": "chrome",
   "preview": "layouts/tasks.svg",
-  "padding": 8,
-  "gap": 8,
+  "padding": 10,
+  "gap": 10,
   "children": [
     {
       "id": "tasks",
