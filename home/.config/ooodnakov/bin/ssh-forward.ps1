@@ -392,7 +392,7 @@ function ssh-forward {
 
     Start-Sleep -Milliseconds 250
     if (-not (Test-SshForwardTunnelAlive -ProcessId $proc.Id -StartTimeUtc $startTimeUtc)) {
-        Write-Host '✘ Failed to establish tunnel (ssh exited immediately).'
+        Write-Host "$([char]0x2718) Failed to establish tunnel (ssh exited immediately)."
         return 1
     }
 
@@ -408,7 +408,7 @@ function ssh-forward {
     Write-SshForwardState -Path $statePath -State $state
     Set-SshForwardRecentPort -Hostname $hostname -Port $localPort
 
-    Write-Host "✔ Tunnel established in background (PID $($proc.Id))."
+    Write-Host "$([char]0x2714) Tunnel established in background (PID $($proc.Id))."
     return 0
 }
 

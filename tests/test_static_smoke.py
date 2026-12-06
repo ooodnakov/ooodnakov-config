@@ -162,6 +162,55 @@ def test_powershell_completion_file_loads() -> None:
     assert "loaded" in result.stdout
 
 
+def test_powershell_profile_parses_cleanly_in_ps51_and_pwsh() -> None:
+    """Keep the shared PowerShell profile and env script ASCII-safe and clean in both PS 5.1 and pwsh."""
+    ps_files = [
+        REPO_ROOT / "home/.config/powershell/Microsoft.PowerShell_profile.ps1",
+        REPO_ROOT / "home/.config/ooodnakov/env/common.ps1",
+        REPO_ROOT / "home/.config/ooodnakov/bin/ssh-forward.ps1",
+    ]
+    for path in ps_files:
+        non_ascii = [b for b in path.read_bytes() if b >= 0x80]
+        assert not non_ascii, (
+            f"{path.relative_to(REPO_ROOT)} must stay pure ASCII (no raw UTF-8 without BOM) "
+            "so Windows PowerShell 5.1 does not misparse multibyte bytes as smart quotes."
+        )
+
+    shells = [shell for shell in ("powershell.exe", "pwsh") if shutil.which(shell)]
+    if not shells:
+        pytest.skip("neither powershell.exe nor pwsh is available")
+
+    for shell in shells:
+        for path in ps_files:
+            parse_cmd = (
+                f"$t=$null;$e=$null;"
+                f"[void][System.Management.Automation.Language.Parser]::ParseFile('{path.as_posix()}',[ref]$t,[ref]$e);"
+                f"if($e.Count -gt 0){{$e|ForEach-Object{{Write-Error $_.Message}};exit 1}};'ok'"
+            )
+            result = subprocess.run(
+                [shell, "-NoProfile", "-Command", parse_cmd],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=SUBPROCESS_TIMEOUT_SECONDS,
+            )
+            assert result.returncode == 0, f"{shell} parse failed for {path.name}:\n{result.stderr}"
+            assert "ok" in result.stdout
+
+        if shell == "powershell.exe":
+            load_cmd = f". '{ps_files[0].as_posix()}'; 'loaded'"
+            loaded = subprocess.run(
+                [shell, "-NoProfile", "-Command", load_cmd],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=SUBPROCESS_TIMEOUT_SECONDS,
+            )
+            assert loaded.returncode == 0, f"powershell.exe load failed:\n{loaded.stderr}"
+            assert loaded.stderr.strip() == "", f"powershell.exe profile emitted stderr:\n{loaded.stderr}"
+            assert "loaded" in loaded.stdout
+
+
 def test_managed_zshrc_tolerates_missing_oh_my_zsh(tmp_path: Path) -> None:
     """A failed/partial bootstrap should not leave new shells with source errors."""
     if sys.platform == "win32" or not shutil.which("zsh"):

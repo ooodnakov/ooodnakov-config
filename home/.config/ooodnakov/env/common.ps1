@@ -18,7 +18,7 @@ if (-not $env:YAZI_FILE_ONE -and $IsWindows) {
     $yaziFileOne = Join-Path $programFiles "Git\usr\bin\file.exe"
     if (Test-Path $yaziFileOne) { $env:YAZI_FILE_ONE = $yaziFileOne }
 }
-$ENV:PILENS_DATA_DIR = Join-Path $HOME ".pi-lens" "data"
+$ENV:PILENS_DATA_DIR = Join-Path $HOME ".pi-lens/data"
 $script:__oooconfPathParts = $null
 $script:__oooconfPathValue = $null
 function Add-PathEntry {
@@ -86,7 +86,7 @@ $env:PNPM_HOME = $pnpmHome
 Add-PathEntry -PathEntry $pnpmHome
 Add-PathEntry -PathEntry (Join-Path $pnpmHome "bin")
 
-# fnm (Fast Node Manager) — match its installer location on Windows.
+# fnm (Fast Node Manager) - match its installer location on Windows.
 if (Get-Command fnm -ErrorAction SilentlyContinue) {
     $fnmDir = if ($env:FNM_DIR) { $env:FNM_DIR } else { Join-Path $HOME ".local/share/fnm" }
     $env:FNM_DIR = $fnmDir
@@ -96,7 +96,7 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
     }
     $env:FNM_MULTISHELL_PATH = $fnmMultishell
     $env:FNM_NODE_VERSION_BEFORE_INSTALL = ""
-    Add-PathEntry -PathEntry (Join-Path $HOME ".local/share/fnm/node-versions" "installation")
+    Add-PathEntry -PathEntry (Join-Path $HOME ".local/share/fnm/node-versions/installation")
     try {
         Invoke-Expression (& fnm env --use-on-cd --shell powershell)
     } catch {
@@ -264,7 +264,9 @@ if (Get-Command direnv -ErrorAction SilentlyContinue) {
     if (-not (Test-Path -LiteralPath $direnvConfigRoot)) {
         New-Item -ItemType Directory -Path $direnvConfigRoot -Force | Out-Null
     }
-    Invoke-CachedCompletionScript -Name direnv-hook -Tool direnv -Generator { direnv hook pwsh }
+    if ($PSVersionTable.PSVersion -ge [version]"7.2") {
+        Invoke-CachedCompletionScript -Name direnv-hook -Tool direnv -Generator { direnv hook pwsh }
+    }
 }
 
 $oooconfCompletions = Join-Path $env:OOODNAKOV_CONFIG_HOME "completions/oooconf-completions.ps1"

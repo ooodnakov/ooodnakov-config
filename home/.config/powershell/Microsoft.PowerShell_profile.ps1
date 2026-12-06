@@ -150,7 +150,7 @@ function Get-OooconfSshHosts {
                             if (-not $includePattern) { continue }
                             $expanded = $includePattern -replace '^~', $HOME
                             if (-not [System.IO.Path]::IsPathRooted($expanded)) {
-                                $expanded = Join-Path $HOME ".ssh" $expanded
+                                $expanded = Join-Path (Join-Path $HOME ".ssh") $expanded
                             }
                             $pending.Enqueue($expanded)
                         }
@@ -276,7 +276,7 @@ if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSFzf)) {
 
 Set-Alias oooconf oooconf.ps1 -ErrorAction SilentlyContinue
 
-# PSReadLine + PSFzf configuration is prompt/tab-completion work — skip it in
+# PSReadLine + PSFzf configuration is prompt/tab-completion work - skip it in
 # redirected/non-interactive hosts so scripts and runspaces start fast.
 if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSReadLine)) {
     Set-PSReadLineOption -HistorySearchCursorMovesToEnd
@@ -344,7 +344,7 @@ if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSReadLine)) {
         # bottom of the terminal, and PSFzf re-renders a full prompt after fzf
         # closes, leaving the stale full oh-my-posh prompt behind it as a
         # duplicate (PSFzf #189, #202). Collapsing the current prompt to the
-        # oh-my-posh transient `❯` first leaves a small shadow instead.
+        # oh-my-posh transient prompt symbol first leaves a small shadow instead.
         $invokeFzfHistory = {
             try {
                 if ($global:_ompTransientPrompt) {
@@ -406,7 +406,7 @@ function Invoke-ForgitOrGit {
     & $GitFallback
 }
 
-$forgitMode = $env:OOODNAKOV_FORGIT_ALIAS_MODE ?? "plain"
+$forgitMode = if ([string]::IsNullOrEmpty($env:OOODNAKOV_FORGIT_ALIAS_MODE)) { "plain" } else { $env:OOODNAKOV_FORGIT_ALIAS_MODE }
 
 # Probing "forgit*" costs a full PATH scan (~30ms). The wrappers below already
 # fall back to plain git when a forgit command is missing, so the probe moves
@@ -565,7 +565,8 @@ function Clear-OoodnakovManagedVenv {
         }
 
         if ($ShowMessage -and -not (Test-OoodnakovAutoUvEnvQuiet) -and (Test-InteractiveConsoleHost)) {
-            $msg = if ($wasUv) { "⬇️  Deactivated UV environment" } else { "⬇️  Deactivated environment" }
+            $downArrow = "$([char]0x2B07)$([char]0xFE0F)"
+            $msg = if ($wasUv) { "$downArrow  Deactivated UV environment" } else { "$downArrow  Deactivated environment" }
             Write-Host $msg -ForegroundColor Gray
         }
     }
@@ -625,7 +626,8 @@ function Update-Venv {
 
             if (Get-Command uv -ErrorAction SilentlyContinue) {
                 if (-not (Test-OoodnakovAutoUvEnvQuiet) -and (Test-InteractiveConsoleHost)) {
-                    Write-Host "🔨 No .venv found. Creating one with uv..." -ForegroundColor Gray
+                    $hammer = [char]::ConvertFromUtf32(0x1F528)
+                    Write-Host "$hammer No .venv found. Creating one with uv..." -ForegroundColor Gray
                 }
                 & uv venv --quiet
                 $venvFullName = (Get-Item -LiteralPath $venvPath -Force).FullName
@@ -673,8 +675,9 @@ function Update-Venv {
             $global:__last_venv_was_uv = $isUv
 
             if (-not (Test-OoodnakovAutoUvEnvQuiet) -and (Test-InteractiveConsoleHost)) {
-                if ($isUv) { Write-Host "🚀 UV environment activated (Python $version)" -ForegroundColor Cyan }
-                else { Write-Host "🚀 Environment activated (Python $version)" -ForegroundColor Green }
+                $rocket = [char]::ConvertFromUtf32(0x1F680)
+                if ($isUv) { Write-Host "$rocket UV environment activated (Python $version)" -ForegroundColor Cyan }
+                else { Write-Host "$rocket Environment activated (Python $version)" -ForegroundColor Green }
             }
         }
     } elseif ($global:__managed_venv -and $env:VIRTUAL_ENV -eq $global:__managed_venv) {
