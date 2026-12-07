@@ -82,6 +82,22 @@ function Test-InteractiveConsoleHost {
     )
 }
 
+# OpenSSH ConPTY and some Windows launchers inherit the system OEM codepage
+# (for example CP437 on en-US systems), turning localized Cyrillic messages
+# (such as the post-profile load-time banner) into '????' and corrupting UTF-8
+# output. Force BOM-less UTF-8 on Windows before prompt tools capture it.
+if ($env:OS -eq 'Windows_NT') {
+    try {
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        [Console]::InputEncoding = $utf8NoBom
+        [Console]::OutputEncoding = $utf8NoBom
+        $OutputEncoding = $utf8NoBom
+        Remove-Variable utf8NoBom -ErrorAction SilentlyContinue
+    } catch {
+        # Skip console encoding changes when the host has no console handle.
+    }
+}
+
 # `Get-Module -ListAvailable` parses every manifest on PSModulePath (30-80 ms);
 # a directory probe per module root answers "is it installed" in about a
 # millisecond, and Import-Module still reports a broken manifest.

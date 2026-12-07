@@ -98,7 +98,10 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
     $env:FNM_NODE_VERSION_BEFORE_INSTALL = ""
     Add-PathEntry -PathEntry (Join-Path $HOME ".local/share/fnm/node-versions/installation")
     try {
-        Invoke-Expression (& fnm env --use-on-cd --shell powershell)
+        $fnmEnv = (& fnm env --use-on-cd --shell powershell) | Out-String
+        if (-not [string]::IsNullOrWhiteSpace($fnmEnv)) {
+            Invoke-Expression $fnmEnv
+        }
     } catch {
         # Keep shell startup usable when fnm env fails (e.g. no installed Node yet).
     }

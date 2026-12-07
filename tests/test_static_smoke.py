@@ -197,8 +197,15 @@ def test_powershell_profile_parses_cleanly_in_ps51_and_pwsh() -> None:
             assert result.returncode == 0, f"{shell} parse failed for {path.name}:\n{result.stderr}"
             assert "ok" in result.stdout
 
-        if shell == "powershell.exe":
-            load_cmd = f". '{ps_files[0].as_posix()}'; 'loaded'"
+        if shell == "powershell.exe" or (sys.platform == "win32" and shell == "pwsh"):
+            load_cmd = (
+                f"$Error.Clear(); "
+                f". '{ps_files[0].as_posix()}'; "
+                f". '{ps_files[1].as_posix()}'; "
+                f"$bad = @($Error | Where-Object {{ $_.InvocationInfo.ScriptName -like '*common.ps1' }}); "
+                f"if ($bad.Count -gt 0) {{ $bad | ForEach-Object {{ Write-Error $_.Exception.Message }}; exit 1 }}; "
+                f'"loaded:$([Console]::OutputEncoding.CodePage)"'
+            )
             loaded = subprocess.run(
                 [shell, "-NoProfile", "-Command", load_cmd],
                 cwd=REPO_ROOT,
@@ -206,9 +213,9 @@ def test_powershell_profile_parses_cleanly_in_ps51_and_pwsh() -> None:
                 text=True,
                 timeout=SUBPROCESS_TIMEOUT_SECONDS,
             )
-            assert loaded.returncode == 0, f"powershell.exe load failed:\n{loaded.stderr}"
-            assert loaded.stderr.strip() == "", f"powershell.exe profile emitted stderr:\n{loaded.stderr}"
-            assert "loaded" in loaded.stdout
+            assert loaded.returncode == 0, f"{shell} load failed:\n{loaded.stderr}"
+            assert loaded.stderr.strip() == "", f"{shell} profile emitted stderr:\n{loaded.stderr}"
+            assert "loaded:65001" in loaded.stdout, f"{shell} did not switch output encoding to UTF-8:\n{loaded.stdout}"
 
 
 def test_managed_zshrc_tolerates_missing_oh_my_zsh(tmp_path: Path) -> None:
