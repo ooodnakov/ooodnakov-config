@@ -724,9 +724,21 @@ Update-Venv
 # Be aware that if you are missing these lines from your profile, tab completion
 # for `choco` will not function.
 # See https://ch0.co/tab-completion for details.
-$ChocolateyProfile = "$env:ChocolateyInstall\helpers\chocolateyProfile.psm1"
-if (Test-InteractiveConsoleHost -and (Test-Path($ChocolateyProfile))) {
-  Import-Module "$ChocolateyProfile"
+# Resolve the Chocolatey root: the standard env var, or the directory holding
+# the choco executable (portable installs, e.g. UniGetUI's, do not set it).
+$ChocolateyRoot = $env:ChocolateyInstall
+if (-not $ChocolateyRoot) {
+    $ChocolateyCommand = Get-Command choco -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($ChocolateyCommand) {
+        $ChocolateyRoot = Split-Path -Parent (Split-Path -Parent $ChocolateyCommand.Source)
+    }
+}
+$ChocolateyProfile = if ($ChocolateyRoot) {
+    Join-Path $ChocolateyRoot 'helpers\chocolateyProfile.psm1'
+}
+if ((Test-InteractiveConsoleHost) -and $ChocolateyProfile -and (Test-Path -LiteralPath $ChocolateyProfile)) {
+  Import-Module $ChocolateyProfile
 }
 
 # DO NOT MODIFY -- coreutils -- 60b36fc6-2d59-49df-be51-28dd2f4c3c9a
