@@ -132,11 +132,10 @@ done
 # Syntax highlighting must be the last plugin, after other widget wrappers.
 plugins+=(zsh-syntax-highlighting)
 
-# Load autocomplete before Oh My Zsh initializes compinit and plugin compdefs.
-# Loading it as an OMZ plugin leaves its deferred compdef active on warm caches.
-if [[ -r "$ZSH_CUSTOM/plugins/zsh-autocomplete/zsh-autocomplete.plugin.zsh" ]]; then
-  source "$ZSH_CUSTOM/plugins/zsh-autocomplete/zsh-autocomplete.plugin.zsh"
-fi
+# zsh-autocomplete is intentionally NOT loaded: it replaces complete-word and
+# keeps a private copy of _main_complete, which bypasses fzf-tab's completion
+# hook (ssh/$VAR Tab inserted the first candidate without a menu). fzf-tab
+# (zsh-fzf-unified plugin) owns Tab completion instead.
 
 if [[ -r "$ZSH/oh-my-zsh.sh" ]]; then
   source "$ZSH/oh-my-zsh.sh"
