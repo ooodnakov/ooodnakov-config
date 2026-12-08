@@ -1,0 +1,43 @@
+#autoload
+
+# Override zsh's _ssh_hosts. Stock zsh 5.9 calls _combination/_hosts first and
+# `return`s on success, so ~/.ssh/config (and any Include'd files) is never
+# parsed: completion shows only known_hosts + /etc/hosts entries. Parse the
+# config ourselves (Host and HostName aliases, following Include) first, then
+# fall through to the stock behaviour for known_hosts//etc/hosts.
+
+local -a _oooconf_ssh_config_hosts
+if [[ -r "$HOME/.ssh/config" ]]; then
+  local key line host idx=1
+  local -a lines=("${(@f)$(<"$HOME/.ssh/config")}") 2>/dev/null
+  while (( idx <= $#lines )); do
+    IFS=$'=\t ' read -r key line <<<"${lines[idx]}"
+    case "$key" in
+    ((#i)include)
+      # Relative Include paths are resolved from ~/.ssh (OpenSSH resolves
+      # them from $HOME; the ~-expansion below handles absolute ones).
+      lines[idx]=("${(@f)$(cd $HOME/.ssh; cat ${(z)~line} 2>/dev/null)}");;
+    ((#i)host(|name))
+      for host in ${(z)line}; do
+        case $host in
+        (*[*?]*) ;; # skip patterns/globs
+        (*) _oooconf_ssh_config_hosts+=("$host");;
+        esac
+      done ;&
+    (*) (( ++idx ));;
+    esac
+  done
+  if (( ${#_oooconf_ssh_config_hosts} )); then
+    _wanted hosts expl 'remote host name' \
+      compadd -M 'm:{a-zA-Z}={A-Za-z} r:|.=* r:|=*' -a _oooconf_ssh_config_hosts
+  fi
+fi
+
+# Stock behaviour (zsh 5.9): user@host prefix or plain host completion;
+# falls back to _hosts (known_hosts, /etc/hosts) when no users-hosts style.
+if [[ "$IPREFIX" == *@ ]]; then
+  _combination -s '[:@]' my-accounts users-hosts "users=${IPREFIX/@}" hosts "$@" && return
+else
+  _combination -s '[:@]' my-accounts users-hosts \
+    ${opt_args[-l]:+"users=${opt_args[-l]:q}"} hosts "$@" && return
+fi

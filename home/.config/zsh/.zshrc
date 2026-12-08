@@ -64,6 +64,7 @@ fi
 # Rebuild completion caches when tracked custom completion files change.
 zsh_completion_watch_files=(
   "$OOODNAKOV_CONFIG_HOME/zsh/completions/_oooconf"
+  "$OOODNAKOV_CONFIG_HOME/zsh/completions/_ssh_hosts"
   "$OOODNAKOV_CONFIG_HOME/zsh/completions/autogen/.autogen-stamp"
 )
 if [[ -f "$ZSH_COMPDUMP" ]]; then
