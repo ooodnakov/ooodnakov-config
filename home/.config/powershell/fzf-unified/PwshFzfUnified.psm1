@@ -60,6 +60,7 @@ function Get-FzfUnifiedDefaultArguments {
         '--marker'
         '▍'
         '--height=~40%'
+        '--clear'
         '--with-shell'
         (Get-FzfUnifiedShellCommand)
     )
@@ -241,6 +242,38 @@ function Set-FzfUnifiedOption {
     }
 
     $script:Settings[$Name] = $Value
+}
+
+# Collapse an oh-my-posh multiline prompt before fzf draws over it, then force
+# a full prompt repaint afterwards. Without this, fzf's height window overwrites
+# the prompt's upper lines and PSReadLine only repaints from the cursor line.
+function Invoke-FzfUnifiedPromptPrepare {
+    # oh-my-posh's Set-TransientPrompt repaints the collapsed prompt itself.
+    # Do not call InvokePrompt here: the next render would expand it again
+    # before fzf starts.
+    if ($null -ne $script:TransientPromptHandler) {
+        try {
+            & $script:TransientPromptHandler
+        } catch {
+            # Transient prompt collapse is cosmetic; the picker still runs.
+        }
+    }
+}
+
+function Invoke-FzfUnifiedPromptRestore {
+    $previousEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+    } catch {
+        # Prompt redraw is cosmetic.
+    } finally {
+        try {
+            [Console]::OutputEncoding = $previousEncoding
+        } catch {
+            # Encoding restore is best effort.
+        }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -437,13 +470,7 @@ function Invoke-FzfUnifiedHistory {
     [CmdletBinding()]
     param()
 
-    if ($null -ne $script:TransientPromptHandler) {
-        try {
-            & $script:TransientPromptHandler
-        } catch {
-            # Transient prompt collapse is cosmetic; history still runs.
-        }
-    }
+    Invoke-FzfUnifiedPromptPrepare
 
     $historyPath = $null
     try {
@@ -566,11 +593,7 @@ function Invoke-FzfUnifiedHistory {
         }
     }
 
-    try {
-        [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
-    } catch {
-        # Prompt redraw is cosmetic.
-    }
+    Invoke-FzfUnifiedPromptRestore
 }
 
 # ---------------------------------------------------------------------------
@@ -592,27 +615,32 @@ function Invoke-FzfUnifiedFiles {
     $arguments += "--preview-window=$($script:Settings['PreviewWindow'])"
     $arguments += '--bind', 'ctrl-/:change-preview-window(right,60%,border-left|down,60%,border-top|hidden|)'
 
-    $result = Invoke-FzfUnifiedProcessCore -Arguments $arguments -NoRedirectInput
-    if ($result.ExitCode -ne 0 -or $result.Lines.Count -eq 0) {
-        return
-    }
-
-    $selection = [string]$result.Lines[0]
-    if ([string]::IsNullOrEmpty($selection)) {
-        return
-    }
-
-    $insertText = ConvertTo-FzfUnifiedQuotedPath -Path $selection
+    Invoke-FzfUnifiedPromptPrepare
     try {
-        $buffer = ''
-        $cursor = 0
-        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$buffer, [ref]$cursor)
-        if ($cursor -lt $buffer.Length -and -not [char]::IsWhiteSpace($buffer[$cursor])) {
-            $insertText += ' '
+        $result = Invoke-FzfUnifiedProcessCore -Arguments $arguments -NoRedirectInput
+        if ($result.ExitCode -ne 0 -or $result.Lines.Count -eq 0) {
+            return
         }
-        [Microsoft.PowerShell.PSConsoleReadLine]::Insert($insertText)
-    } catch {
-        # PSReadLine is unavailable outside an interactive host.
+
+        $selection = [string]$result.Lines[0]
+        if ([string]::IsNullOrEmpty($selection)) {
+            return
+        }
+
+        $insertText = ConvertTo-FzfUnifiedQuotedPath -Path $selection
+        try {
+            $buffer = ''
+            $cursor = 0
+            [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$buffer, [ref]$cursor)
+            if ($cursor -lt $buffer.Length -and -not [char]::IsWhiteSpace($buffer[$cursor])) {
+                $insertText += ' '
+            }
+            [Microsoft.PowerShell.PSConsoleReadLine]::Insert($insertText)
+        } catch {
+            # PSReadLine is unavailable outside an interactive host.
+        }
+    } finally {
+        Invoke-FzfUnifiedPromptRestore
     }
 }
 
@@ -630,21 +658,21 @@ function Invoke-FzfUnifiedDirectories {
     $arguments += '--preview-window', 'down,60%,border-top'
     $arguments += '--bind', 'ctrl-/:change-preview-window(down,60%,border-top|right,60%,border-left|hidden|)'
 
-    $result = Invoke-FzfUnifiedProcessCore -Arguments $arguments -NoRedirectInput
-    if ($result.ExitCode -ne 0 -or $result.Lines.Count -eq 0) {
-        return
-    }
-
-    $selection = [string]$result.Lines[0]
-    if ([string]::IsNullOrEmpty($selection)) {
-        return
-    }
-
-    Set-Location -LiteralPath $selection
+    Invoke-FzfUnifiedPromptPrepare
     try {
-        [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
-    } catch {
-        # Prompt redraw is cosmetic.
+        $result = Invoke-FzfUnifiedProcessCore -Arguments $arguments -NoRedirectInput
+        if ($result.ExitCode -ne 0 -or $result.Lines.Count -eq 0) {
+            return
+        }
+
+        $selection = [string]$result.Lines[0]
+        if ([string]::IsNullOrEmpty($selection)) {
+            return
+        }
+
+        Set-Location -LiteralPath $selection
+    } finally {
+        Invoke-FzfUnifiedPromptRestore
     }
 }
 
@@ -681,45 +709,50 @@ function Invoke-FzfUnifiedRipgrep {
     $arguments += '--preview', $preview
     $arguments += '--preview-window', 'up,60%,border-bottom,+{2}+3/3,~3'
 
-    $result = Invoke-FzfUnifiedProcess -Arguments $arguments -InputLines @()
-    if ($result.ExitCode -ne 0 -or $result.Lines.Count -eq 0) {
-        return
-    }
-
-    $selection = [string]$result.Lines[0]
-    if ([string]::IsNullOrEmpty($selection)) {
-        return
-    }
-
-    $file = $null
-    $lineNumber = $null
-    if ($selection -match '^(?<file>.+?):(?<line>\d+)(?::\d+)?(?::|$)') {
-        $file = [string]$Matches['file']
-        $lineNumber = [string]$Matches['line']
-    } else {
-        $parts = $selection -split ':'
-        if ($parts.Count -lt 2) {
+    Invoke-FzfUnifiedPromptPrepare
+    try {
+        $result = Invoke-FzfUnifiedProcess -Arguments $arguments -InputLines @()
+        if ($result.ExitCode -ne 0 -or $result.Lines.Count -eq 0) {
             return
         }
-        $file = [string]$parts[0]
-        $lineNumber = [string]$parts[1]
-    }
 
-    $editor = 'code'
-    if (-not [string]::IsNullOrWhiteSpace($env:FZF_UNIFIED_EDITOR)) {
-        $editor = $env:FZF_UNIFIED_EDITOR
-    } elseif (-not [string]::IsNullOrWhiteSpace($env:EDITOR)) {
-        $editor = $env:EDITOR
-    }
+        $selection = [string]$result.Lines[0]
+        if ([string]::IsNullOrEmpty($selection)) {
+            return
+        }
 
-    $quotedFile = ConvertTo-FzfUnifiedQuotedPath -Path $file
-    $editorCommand = "$editor $quotedFile +$lineNumber"
+        $file = $null
+        $lineNumber = $null
+        if ($selection -match '^(?<file>.+?):(?<line>\d+)(?::\d+)?(?::|$)') {
+            $file = [string]$Matches['file']
+            $lineNumber = [string]$Matches['line']
+        } else {
+            $parts = $selection -split ':'
+            if ($parts.Count -lt 2) {
+                return
+            }
+            $file = [string]$parts[0]
+            $lineNumber = [string]$parts[1]
+        }
 
-    try {
-        [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $buffer.Length, $editorCommand)
-        [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($editorCommand.Length)
-    } catch {
-        # PSReadLine is unavailable outside an interactive host.
+        $editor = 'code'
+        if (-not [string]::IsNullOrWhiteSpace($env:FZF_UNIFIED_EDITOR)) {
+            $editor = $env:FZF_UNIFIED_EDITOR
+        } elseif (-not [string]::IsNullOrWhiteSpace($env:EDITOR)) {
+            $editor = $env:EDITOR
+        }
+
+        $quotedFile = ConvertTo-FzfUnifiedQuotedPath -Path $file
+        $editorCommand = "$editor $quotedFile +$lineNumber"
+
+        try {
+            [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $buffer.Length, $editorCommand)
+            [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($editorCommand.Length)
+        } catch {
+            # PSReadLine is unavailable outside an interactive host.
+        }
+    } finally {
+        Invoke-FzfUnifiedPromptRestore
     }
 }
 

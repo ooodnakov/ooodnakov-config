@@ -86,7 +86,12 @@ function Invoke-FzfUnifiedCompletion {
             '--bind', 'ctrl-/:toggle-preview'
         )
 
-        $result = Invoke-FzfUnifiedProcess -Arguments $arguments -InputLines $rows.ToArray() -NullDelimited
+        Invoke-FzfUnifiedPromptPrepare
+        try {
+            $result = Invoke-FzfUnifiedProcess -Arguments $arguments -InputLines $rows.ToArray() -NullDelimited
+        } finally {
+            Invoke-FzfUnifiedPromptRestore
+        }
 
         if ($result.ExitCode -ne 0 -or @($result.Lines).Count -eq 0) {
             [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
