@@ -66,7 +66,6 @@ _oooconf_values_deps_keys=(
   'wezterm:WezTerm terminal'
   'oh-my-posh:Oh My Posh prompt'
   'posh-git:PowerShell Git completions and shell integration'
-  'psfzf:PowerShell fzf integration for history, files, and tab completion'
   'choco:Chocolatey package manager (Windows)'
   'brew:Homebrew package manager for macOS and Linux'
   'gsudo:gsudo elevation helper (Windows)'
@@ -1553,8 +1552,8 @@ _oooconf_shell() {
     'prompt-style:switch all managed prompts between verbose and concise layouts'
     'forgit-aliases:toggle plain vs forgit git aliases'
     'typo-handling:configure typo handling behavior'
-    'psfzf-tab:toggle PSFzf tab completion integration'
-    'psfzf-git:toggle PSFzf git integration'
+    'psfzf-tab:toggle fzf-unified tab completion'
+    'psfzf-git:toggle fzf-unified git completion enrichment'
     'poshgit:toggle posh-git module auto-import in PowerShell'
     'auto-uv-env:configure uv auto activation behavior'
   )

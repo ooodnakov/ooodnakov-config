@@ -265,7 +265,7 @@ function Get-OptionalDependencyCommandNames {
         [string]$Key
     )
 
-    if ($Key -eq "posh-git" -or $Key -eq "psfzf") {
+    if ($Key -eq "posh-git") {
         return @()
     }
 
@@ -325,9 +325,6 @@ function Test-OptionalDependencyPresent {
 
     if ($Key -eq "posh-git") {
         return [bool](Get-Module -ListAvailable -Name posh-git)
-    }
-    if ($Key -eq "psfzf") {
-        return [bool](Get-Module -ListAvailable -Name PSFzf)
     }
 
     $spec = Get-AllOptionalDependencySpecs | Where-Object { $_.Key -eq $Key } | Select-Object -First 1
@@ -407,7 +404,6 @@ function Install-OptionalDependencyFromSpec {
         "choco" { return (Install-Chocolatey) }
         "brew" { return (Install-HomebrewIfMissing) }
         "posh-git" { return (Install-PoshGitIfMissing) }
-        "psfzf" { return (Install-PSFzfIfMissing) }
         "bw" { return (Install-BitwardenCliIfMissing) }
         "node" { return (Install-NodeIfMissing) }
         "pnpm" { return (Install-PnpmIfMissing) }

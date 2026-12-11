@@ -14,10 +14,6 @@ $SharedEnv = Join-Path $ConfigRoot "env/common.ps1"
 $LocalEnv = Join-Path $ConfigRoot "local/env.ps1"
 $LocalBin = Join-Path $HOME ".local/bin"
 
-# Configure fzf to use a popup-style window to prevent screen shifting
-# We use a smaller height and no border to minimize displacement of multi-line prompts.
-$env:FZF_DEFAULT_OPTS = "--height 40% --inline-info --clear"
-
 # x-cmd is no longer started. Inherited shells and the persisted user PATH can
 # still carry its bin directories, so drop them from this session's PATH.
 if ($env:PATH -and $env:PATH.IndexOf('.x-cmd.root', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
@@ -286,13 +282,22 @@ if (
     Import-Module posh-git -ErrorAction SilentlyContinue
 }
 
-if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSFzf)) {
-    Import-Module PSFzf -ErrorAction SilentlyContinue
+$FzfUnifiedManifest = @(
+    (Join-Path $HOME '.config/powershell/fzf-unified/PwshFzfUnified.psd1'),
+    (Join-Path $PSScriptRoot 'fzf-unified/PwshFzfUnified.psd1')
+) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSReadLine) -and $FzfUnifiedManifest) {
+    Import-Module $FzfUnifiedManifest -DisableNameChecking -ErrorAction SilentlyContinue
+    if (Get-Command Set-FzfUnifiedOption -ErrorAction SilentlyContinue) {
+        Set-FzfUnifiedOption -TransientPromptHandler {
+            try { if ($global:_ompTransientPrompt) { Set-TransientPrompt } } catch { }
+        }
+    }
 }
 
 Set-Alias oooconf oooconf.ps1 -ErrorAction SilentlyContinue
 
-# PSReadLine + PSFzf configuration is prompt/tab-completion work - skip it in
+# PSReadLine configuration is prompt/tab-completion work - skip it in
 # redirected/non-interactive hosts so scripts and runspaces start fast.
 if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSReadLine)) {
     Set-PSReadLineOption -HistorySearchCursorMovesToEnd
@@ -307,83 +312,10 @@ if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSReadLine)) {
         }
     }
 
-    Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward
     Set-PSReadLineKeyHandler -Key "Ctrl+Spacebar" -Function MenuComplete
 
     Set-PSReadLineKeyHandler -Chord Alt+b -Function BackwardWord
     Set-PSReadLineKeyHandler -Chord Alt+f -Function ForwardWord
-
-    if ($null -ne (Get-Command Set-PsFzfOption -ErrorAction SilentlyContinue)) {
-        $psFzfArgs = @{
-            PSReadlineChordProvider       = 'Ctrl+t'
-            PSReadlineChordReverseHistory = 'Ctrl+r'
-            TabExpansion                  = ($env:OOODNAKOV_PSFZF_TAB -ne 'disabled')
-            GitKeyBindings                = ($env:OOODNAKOV_PSFZF_GIT -ne 'disabled')
-            TabCompletionPreviewWindow    = 'hidden'
-        }
-
-        # PSFzf derives bash.exe from the first git.exe on PATH. When
-        # Git\mingw64\bin shadows Git\cmd, that layout has no bash.exe and
-        # PSFzf's git key bindings fail to initialize. Hoist the git.exe
-        # directory whose sibling layout provides bin\bash.exe to the front
-        # of PATH so PSFzf's heuristic resolves one.
-        $gitCandidates = @(Get-Command git.exe -All -ErrorAction SilentlyContinue)
-        if ($psFzfArgs.GitKeyBindings -and $IsWindows -and $gitCandidates.Count -gt 0) {
-            $firstRoot = Split-Path (Split-Path $gitCandidates[0].Source -Parent) -Parent
-            if (-not (Test-Path (Join-Path $firstRoot 'bin\bash.exe'))) {
-                foreach ($candidate in ($gitCandidates | Select-Object -Skip 1)) {
-                    $cmdDir = Split-Path $candidate.Source -Parent
-                    if (Test-Path (Join-Path (Split-Path $cmdDir -Parent) 'bin\bash.exe')) {
-                        $pathParts = [System.Collections.Generic.List[string]]@()
-                        foreach ($part in ($env:PATH -split [IO.Path]::PathSeparator)) {
-                            if ($part -and ($part -ine $cmdDir)) {
-                                $pathParts.Add($part)
-                            }
-                        }
-                        $pathParts.Insert(0, $cmdDir)
-                        $env:PATH = $pathParts -join [IO.Path]::PathSeparator
-                        break
-                    }
-                }
-            }
-        }
-
-        if ($null -ne (Get-Command fd -ErrorAction SilentlyContinue)) {
-            $psFzfArgs.EnableFd = $true
-        }
-
-        Set-PsFzfOption @psFzfArgs
-
-        # Explicitly bind both Ctrl+r and UpArrow to the PSFzf handler.
-        #
-        # fzf's popup region shifts the whole screen when the cursor sits at the
-        # bottom of the terminal, and PSFzf re-renders a full prompt after fzf
-        # closes, leaving the stale full oh-my-posh prompt behind it as a
-        # duplicate (PSFzf #189, #202). Collapsing the current prompt to the
-        # oh-my-posh transient prompt symbol first leaves a small shadow instead.
-        $invokeFzfHistory = {
-            try {
-                if ($global:_ompTransientPrompt) {
-                    Set-TransientPrompt
-                }
-            }
-            catch {
-                # Transient collapse is cosmetic; fzf history still runs.
-            }
-            finally {
-                Invoke-FzfPsReadlineHandlerHistory
-            }
-        }
-
-        if (Get-Command Invoke-FzfPsReadlineHandlerHistory -ErrorAction SilentlyContinue) {
-            Set-PSReadLineKeyHandler -Chord 'Ctrl+r' -ScriptBlock $invokeFzfHistory
-            Set-PSReadLineKeyHandler -Key UpArrow -ScriptBlock $invokeFzfHistory
-        } else {
-            Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward
-        }
-
-        Set-PSReadLineKeyHandler -Key Tab -ScriptBlock { Invoke-FzfTabCompletion }
-    }
 }
 
 Set-Alias ll Get-ChildItem

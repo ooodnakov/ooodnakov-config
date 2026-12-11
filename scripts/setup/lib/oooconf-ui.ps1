@@ -351,7 +351,7 @@ function Write-UiHelpBlock {
                 Write-Output (Format-UiText -Text $line -Role "section")
                 continue
             }
-            '^(Examples:|Environment overrides:|Subcommands:|Global options:|Mode values:|Aliases:|Note:|Getting help:|Common workflows:|Repo root:|UI controls:|Themes:|Forgit alias modes:|Typo handling modes:|PSFzf options:|Prompt options:|Auto UV environment options:)$' {
+            '^(Examples:|Environment overrides:|Subcommands:|Global options:|Mode values:|Aliases:|Note:|Getting help:|Common workflows:|Repo root:|UI controls:|Themes:|Forgit alias modes:|Typo handling modes:|fzf-unified options:|Prompt options:|Auto UV environment options:)$' {
                 Write-Output (Format-UiText -Text $line -Role "info")
                 continue
             }

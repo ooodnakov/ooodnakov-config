@@ -466,13 +466,13 @@ values = { "silent" = "silent", "suggest" = "suggest", "help" = "help", "status"
 [commands.shell.subcommands.psfzf-tab]
 handler_id = "oooconf.shell.psfzf-tab"
 platforms = ["linux", "macos", "windows"]
-description = "toggle PSFzf tab completion integration"
+description = "toggle fzf-unified tab completion"
 values = { "enabled" = "enabled", "disabled" = "disabled", "status" = "show status" }
 
 [commands.shell.subcommands.psfzf-git]
 handler_id = "oooconf.shell.psfzf-git"
 platforms = ["linux", "macos", "windows"]
-description = "toggle PSFzf git integration"
+description = "toggle fzf-unified git completion enrichment"
 values = { "enabled" = "enabled", "disabled" = "disabled", "status" = "show status" }
 
 [commands.shell.subcommands.poshgit]

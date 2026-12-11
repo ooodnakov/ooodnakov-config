@@ -53,7 +53,7 @@ HELP_HEADINGS = {
     "Note:",
     "Options:",
     "Output:",
-    "PSFzf options:",
+    "fzf-unified options:",
     "Prompt options:",
     "Repo root:",
     "Safety:",
@@ -672,9 +672,9 @@ Typo handling modes:
   silent   exit 1 without printing anything for wrong commands
   suggest  print only the closest suggestion when available
   help     print the unknown command, suggestion, and full help
-PSFzf options:
-  psfzf-tab  enable or disable fzf-based tab completion in PowerShell
-  psfzf-git  enable or disable fzf-based git keybindings in PowerShell
+fzf-unified options:
+  psfzf-tab  toggle tab completion from the built-in fzf-unified PowerShell module
+  psfzf-git  toggle git completion enrichment from the built-in fzf-unified PowerShell module
   poshgit    enable or disable posh-git auto-import in PowerShell
   status     show the currently configured mode
 Prompt options:

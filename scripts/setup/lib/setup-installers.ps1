@@ -996,47 +996,6 @@ function Install-PoshGitIfMissing {
     return $false
 }
 
-function Install-PSFzfIfMissing {
-    if (Get-Module -ListAvailable -Name PSFzf) {
-        Add-DependencySummary "psfzf: present"
-        return $true
-    }
-
-    if (-not (Confirm-Install "Install PSFzf from the PowerShell Gallery?")) {
-        Add-DependencySummary "psfzf: skipped"
-        return $false
-    }
-
-    if ($DryRun) {
-        Write-UiLine -Role hint -Message "[dry-run] Install-Module PSFzf -Scope CurrentUser -Force"
-        Add-DependencySummary "psfzf: install preview via PowerShell Gallery"
-        return $false
-    }
-
-    try {
-        $nuget = Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue
-        if (-not $nuget) {
-            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
-        }
-
-        Invoke-ActionWithSpinner -Description "Installing PSFzf via PowerShell Gallery" -Action {
-            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -ErrorAction SilentlyContinue
-            Install-Module PSFzf -Scope CurrentUser -Force -AllowClobber | Out-Null
-        }
-    } catch {
-        Write-Output $_
-    }
-
-    if (Get-Module -ListAvailable -Name PSFzf) {
-        Add-DependencySummary "psfzf: installed via PowerShell Gallery"
-        Add-NewlyAvailableCommand -CommandNames @("Invoke-FuzzyHistory")
-        return $true
-    }
-
-    Add-DependencySummary "psfzf: install attempted"
-    return $false
-}
-
 function Install-RtkIfMissing {
     if (Test-DependencyStatus -CommandName "rtk" -SummaryName "rtk") { return $true }
 

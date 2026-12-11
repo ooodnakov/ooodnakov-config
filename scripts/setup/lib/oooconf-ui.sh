@@ -513,7 +513,7 @@ ui_render_help_block() {
       Usage:*)
         printf '%s\n' "$(ui_colorize "section" "$line")"
         ;;
-      Examples:|Environment\ overrides:|Subcommands:|Global\ options:|Mode\ values:|Aliases:|Note:|Getting\ help:|Common\ workflows:|Repo\ root:|UI\ controls:|Themes:|Forgit\ alias\ modes:|Typo\ handling\ modes:|PSFzf\ options:|Prompt\ options:|Auto\ UV\ environment\ options:)
+      Examples:|Environment\ overrides:|Subcommands:|Global\ options:|Mode\ values:|Aliases:|Note:|Getting\ help:|Common\ workflows:|Repo\ root:|UI\ controls:|Themes:|Forgit\ alias\ modes:|Typo\ handling\ modes:|fzf-unified\ options:|Prompt\ options:|Auto\ UV\ environment\ options:)
         printf '%s\n' "$(ui_colorize "info" "$line")"
         ;;
       "  oooconf "*|"       oooconf "*|"  OOODNAKOV_"*|"  OOOCONF_"*|"  eval \"\$(oooconf "*|"  ./scripts/"*)

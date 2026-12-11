@@ -51,10 +51,15 @@ unix:
 test-ps1:
     @pwsh -NoProfile -File tests/test_powershell.ps1
 
+# Run PwshFzfUnified module tests.
+[windows]
+test-pwsh-fzf:
+    @pwsh -NoProfile -File tests/test_pwsh_fzf_unified.ps1
+
 # Parse all active PowerShell scripts for syntax errors.
 [windows]
 parse-ps1:
-    @pwsh -NoProfile -Command 'Get-ChildItem scripts/setup -Recurse -File -Filter *.ps1 | ForEach-Object { $e = $null; [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e) | Out-Null; if ($e.Count) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 } }; Get-ChildItem home/.config/ooodnakov/bin,tests -File -Filter *.ps1 | ForEach-Object { $e = $null; [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e) | Out-Null; if ($e.Count) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 } }'
+    @pwsh -NoProfile -Command 'Get-ChildItem scripts/setup -Recurse -File -Filter *.ps1 | ForEach-Object { $e = $null; [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e) | Out-Null; if ($e.Count) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 } }; Get-ChildItem home/.config/powershell -Recurse -File -Include *.ps1,*.psd1 | ForEach-Object { $e = $null; [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e) | Out-Null; if ($e.Count) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 } }; Get-ChildItem home/.config/ooodnakov/bin,tests -File -Filter *.ps1 | ForEach-Object { $e = $null; [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e) | Out-Null; if ($e.Count) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 } }'
 
 # Run static security analysis and supply-chain policy checks.
 security:

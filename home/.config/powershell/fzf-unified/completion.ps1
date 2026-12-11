@@ -1,0 +1,119 @@
+# FZF-based tab completion for PwshFzfUnified.
+#
+# Dot-sourced by PwshFzfUnified.psm1, so this file shares the module scope and
+# may call the private helpers defined there (Invoke-FzfUnifiedProcess,
+# Get-FzfUnifiedDefaultArguments, Get-FzfUnifiedPreviewPath, ...).
+
+function Invoke-FzfUnifiedCompletion {
+    [CmdletBinding()]
+    param()
+
+    $line = $null
+    $cursor = 0
+
+    try {
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+
+        if ([string]::IsNullOrWhiteSpace($line)) {
+            [Microsoft.PowerShell.PSConsoleReadLine]::MenuComplete()
+            return
+        }
+
+        $completion = [System.Management.Automation.CommandCompletion]::CompleteInput($line, $cursor, $null)
+        $completionMatches = @($completion.CompletionMatches)
+
+        if ($completionMatches.Count -eq 0) {
+            [Microsoft.PowerShell.PSConsoleReadLine]::MenuComplete()
+            return
+        }
+
+        $rows = [System.Collections.Generic.List[string]]::new()
+        $known = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        $tab = [string][char]9
+
+        foreach ($match in $completionMatches) {
+            $completionText = [string]$match.CompletionText
+            [void]$known.Add($completionText)
+
+            $display = ([string]$match.ListItemText) -replace "[\t\r\n]+", ' '
+            if ([string]::IsNullOrEmpty($display)) {
+                $display = $completionText
+            }
+
+            $rows.Add($display + $tab + $completionText)
+        }
+
+        if ($env:OOODNAKOV_PSFZF_GIT -ne 'disabled' -and $line -match '^\s*git\s+(checkout|switch|diff|show|log|branch|merge|rebase)\b') {
+            try {
+                $gitRefs = [System.Collections.Generic.List[string]]::new()
+
+                $branchAndTagRefs = & git for-each-ref '--format=%(refname:short)' refs/heads refs/tags 2>$null
+                foreach ($ref in $branchAndTagRefs) {
+                    if (-not [string]::IsNullOrWhiteSpace($ref)) {
+                        $gitRefs.Add($ref.Trim())
+                    }
+                }
+
+                $stashRefs = & git stash list '--format=%gd' 2>$null
+                foreach ($ref in $stashRefs) {
+                    if (-not [string]::IsNullOrWhiteSpace($ref)) {
+                        $gitRefs.Add($ref.Trim())
+                    }
+                }
+
+                foreach ($ref in $gitRefs) {
+                    if ($known.Add($ref)) {
+                        $rows.Add($ref + $tab + $ref)
+                    }
+                }
+            } catch {
+                # Git is optional: a missing repository, git binary or stash
+                # must not remove the regular completion candidates.
+            }
+        }
+
+        $previewPath = ConvertTo-FzfUnifiedQuotedPath -Path (Get-FzfUnifiedPreviewPath)
+
+        $arguments = @(Get-FzfUnifiedDefaultArguments)
+        $arguments += @(
+            '--read0'
+            '--delimiter', $tab
+            '--with-nth', '1'
+            '--height=~40%'
+            '--header', 'ENTER: complete'
+            '--preview', ('& ' + $previewPath + " '{2}'")
+            '--preview-window', 'right,50%,border-left'
+            '--bind', 'ctrl-/:toggle-preview'
+        )
+
+        $result = Invoke-FzfUnifiedProcess -Arguments $arguments -InputLines $rows.ToArray() -NullDelimited
+
+        if ($result.ExitCode -ne 0 -or @($result.Lines).Count -eq 0) {
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+            return
+        }
+
+        $selected = [string]$result.Lines[0]
+        $separator = $selected.IndexOf($tab, [System.StringComparison]::Ordinal)
+        $completionText = if ($separator -ge 0) { $selected.Substring($separator + 1) } else { $selected }
+
+        if ([string]::IsNullOrEmpty($completionText)) {
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+            return
+        }
+
+        [Microsoft.PowerShell.PSConsoleReadLine]::Replace($completion.ReplacementIndex, $completion.ReplacementLength, $completionText)
+    } catch {
+        try {
+            [Microsoft.PowerShell.PSConsoleReadLine]::MenuComplete()
+        } catch {
+            # MenuComplete is the last-resort fallback; nothing else to try.
+        }
+
+        try {
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+        } catch {
+            # Redrawing the prompt is best effort on a broken console.
+        }
+    }
+}
