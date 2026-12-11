@@ -73,8 +73,6 @@ local keys = {
    -- copy/paste --
    { key = 'c',          mods = 'CTRL|SHIFT',  action = act.CopyTo('Clipboard') },
    { key = 'v',          mods = 'CTRL|SHIFT',  action = act.PasteFrom('Clipboard') },
-   { key = 'c',          mods = mod.SUPER,     action = act.CopyTo('Clipboard') },
-   { key = 'v',          mods = mod.SUPER,     action = act.PasteFrom('Clipboard') },
 
    -- tabs --
    -- tabs: spawn+close
@@ -242,6 +240,14 @@ local keys = {
       }),
    },
 }
+
+-- Cmd+C/Cmd+V stay on macOS. On Windows/Linux mod.SUPER is Alt, and Alt+C
+-- must reach the shell: fzf's Alt+C directory picker is bound there in both
+-- zsh and PowerShell.
+if platform.is_mac then
+   keys[#keys + 1] = { key = 'c', mods = 'SUPER', action = act.CopyTo('Clipboard') }
+   keys[#keys + 1] = { key = 'v', mods = 'SUPER', action = act.PasteFrom('Clipboard') }
+end
 
 -- stylua: ignore
 local key_tables = {

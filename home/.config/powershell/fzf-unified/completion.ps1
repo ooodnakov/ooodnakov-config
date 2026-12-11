@@ -27,6 +27,14 @@ function Invoke-FzfUnifiedCompletion {
             return
         }
 
+        # A single candidate needs no picker: insert it exactly like the native
+        # completion menu would.
+        if ($completionMatches.Count -eq 1) {
+            $only = [string]$completionMatches[0].CompletionText
+            [Microsoft.PowerShell.PSConsoleReadLine]::Replace($completion.ReplacementIndex, $completion.ReplacementLength, $only)
+            return
+        }
+
         $rows = [System.Collections.Generic.List[string]]::new()
         $known = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
         $tab = [string][char]9

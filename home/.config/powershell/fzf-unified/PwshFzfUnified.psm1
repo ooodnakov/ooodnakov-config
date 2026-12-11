@@ -37,14 +37,10 @@ function Get-FzfUnifiedShellCommand {
     [CmdletBinding()]
     param()
 
-    $executable = (Get-Process -Id $PID).Path
-    if ([string]::IsNullOrEmpty($executable)) {
-        $executable = 'pwsh'
-    }
-    if ($executable -match '\s') {
-        $executable = '"' + $executable + '"'
-    }
-    return "$executable -NoProfile -NonInteractive -Command"
+    # fzf splits --with-shell on whitespace and does NOT honor quotes: passing
+    # "C:\Program Files\PowerShell\7\pwsh.exe" makes it exec "C:\Program".
+    # The command name on PATH has no spaces and resolves the same binary.
+    return 'pwsh -NoProfile -NonInteractive -Command'
 }
 
 function Get-FzfUnifiedDefaultArguments {
@@ -541,6 +537,7 @@ function Invoke-FzfUnifiedHistory {
     $arguments += '--ansi'
     $arguments += '--scheme=history'
     $arguments += '--no-sort'
+    $arguments += '--exact'
     if (-not [string]::IsNullOrEmpty($query)) {
         $arguments += '--query', $query
     }
@@ -795,7 +792,7 @@ function Register-FzfUnifiedKeyBindings {
                 if ($buffer.Contains("`n")) {
                     [Microsoft.PowerShell.PSConsoleReadLine]::NextLine()
                 } else {
-                    [Microsoft.PowerShell.PSConsoleReadLine]::HistorySearchForward()
+                    [Microsoft.PowerShell.PSConsoleReadLine]::NextHistory()
                 }
             } catch {
                 # Ignore PSReadLine failures from a stale handler.
@@ -807,6 +804,11 @@ function Register-FzfUnifiedKeyBindings {
     if ($tabEnabled -and $null -ne (Get-Command -Name 'Invoke-FzfUnifiedCompletion' -ErrorAction SilentlyContinue)) {
         $bindings['Tab'] = { Invoke-FzfUnifiedCompletion }
     }
+
+    # Windows delivers Alt+letter using the active layout; with a Cyrillic
+    # layout Alt+C arrives as Alt+с (U+0441). Keep the same directory picker
+    # reachable from both layouts.
+    $bindings['Alt+с'] = $bindings['Alt+c']
 
     foreach ($chord in $bindings.Keys) {
         $handler = $bindings[$chord]
@@ -833,7 +835,7 @@ function Unregister-FzfUnifiedKeyBindings {
     [CmdletBinding()]
     param()
 
-    $chords = @('Ctrl+r', 'Ctrl+t', 'Alt+c', 'Ctrl+g', 'Tab', 'UpArrow', 'DownArrow')
+    $chords = @('Ctrl+r', 'Ctrl+t', 'Alt+c', 'Alt+с', 'Ctrl+g', 'Tab', 'UpArrow', 'DownArrow')
     foreach ($chord in $chords) {
         try {
             Remove-PSReadLineKeyHandler -Chord $chord -WarningAction SilentlyContinue
