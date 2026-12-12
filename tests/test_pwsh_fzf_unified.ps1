@@ -115,14 +115,16 @@ try {
         Assert-True ($fields[3] -eq 'new1') "field 4 is the command"
     }
 
-    Write-Host "`n6. Checking completion preview escaping..."
+    Write-Host "`n6. Checking completion preview arguments..."
     $module = Get-Module PwshFzfUnified
+    $decode = { param($hex) [System.Text.Encoding]::UTF8.GetString([Convert]::FromHexString($hex)) }
     $previewQuoted = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText "'.\a b.txt'" }
-    Assert-True ($previewQuoted -eq '.\a b.txt') "quoted completion text loses its insertion quotes for preview (got '$previewQuoted')"
+    Assert-True ((& $decode $previewQuoted) -eq '.\a b.txt') "quoted completion text decodes to its raw path (got '$(& $decode $previewQuoted)')"
     $previewApostrophe = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText "'.\O''Brien.txt'" }
-    Assert-True ($previewApostrophe -eq ".\O''Brien.txt") "apostrophes are re-escaped for the preview argument (got '$previewApostrophe')"
+    Assert-True ((& $decode $previewApostrophe) -eq ".\O'Brien.txt") "apostrophes survive hex encoding (got '$(& $decode $previewApostrophe)')"
     $previewPlain = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText ".\-18-windows.xml" }
-    Assert-True ($previewPlain -eq ".\-18-windows.xml") "plain completion text is unchanged (got '$previewPlain')"
+    Assert-True ((& $decode $previewPlain) -eq ".\-18-windows.xml") "plain completion text round-trips (got '$(& $decode $previewPlain)')"
+    Assert-True ($previewPlain -match '^[0-9A-Fa-f]*$') "preview argument contains only hex digits (got '$previewPlain')"
 
     Write-Host "`n7. Preview smoke tests..."
     New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null

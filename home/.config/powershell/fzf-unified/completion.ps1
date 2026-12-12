@@ -5,9 +5,9 @@
 # Get-FzfUnifiedDefaultArguments, Get-FzfUnifiedPreviewPath, ...).
 
 # CompletionText is the exact text to insert and may already be quoted
-# ('.\a b.txt', '.\-dash.xml'). The preview takes the raw path: strip one
-# outer PowerShell quote layer, then escape it for embedding in the fzf
-# --preview single-quoted argument.
+# ('.\a b.txt', '.\-dash.xml'). The preview takes the raw path encoded as hex:
+# the fzf placeholder lands inside a PowerShell string, and hex digits cannot
+# be broken by quotes, spaces, backticks, or $ in a filename.
 function ConvertTo-FzfUnifiedCompletionPreviewArgument {
     [CmdletBinding()]
     param(
@@ -22,7 +22,7 @@ function ConvertTo-FzfUnifiedCompletionPreviewArgument {
     if ($target.Length -ge 2 -and $target.StartsWith("'") -and $target.EndsWith("'")) {
         $target = $target.Substring(1, $target.Length - 2) -replace "''", "'"
     }
-    return ($target -replace "'", "''")
+    return [Convert]::ToHexString([System.Text.Encoding]::UTF8.GetBytes($target))
 }
 
 function Invoke-FzfUnifiedCompletion {
@@ -114,7 +114,7 @@ function Invoke-FzfUnifiedCompletion {
             '--with-nth', '1'
             '--height=~40%'
             '--header', 'ENTER: complete'
-            '--preview', ('& ' + $previewPath + " '{3}'")
+            '--preview', ('& ' + $previewPath + " ([Text.Encoding]::UTF8.GetString([Convert]::FromHexString('{3}')))")
             '--preview-window', 'right,50%,border-left'
             '--bind', 'ctrl-/:toggle-preview'
         )
