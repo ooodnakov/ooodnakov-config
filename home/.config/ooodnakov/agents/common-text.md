@@ -40,4 +40,4 @@
 
 ## Git Worktrees (Worktrunk)
 
-Use [Worktrunk](https://github.com/max-sixty/worktrunk) (`wt`) for git worktree work. Prefer `wt switch --create <branch>` over `git worktree add`, inspect with `wt list`, and clean up with `wt remove`. Load the `worktrunk` skill for hooks, config, and LLM commit-message guidance. Per-agent integrations: `wt config plugins <agent> install` (Claude Code, Codex, OpenCode, Pi, oh-my-pi).
+Use [Worktrunk](https://github.com/max-sixty/worktrunk) (`wt` or `git-wt` on Windows) for git worktree work. Prefer `wt switch --create <branch>` over `git worktree add`, inspect with `wt list`, and clean up with `wt remove`. Load the `worktrunk` skill for hooks, config, and LLM commit-message guidance. Per-agent integrations: `wt config plugins <agent> install` (Claude Code, Codex, OpenCode, Pi, oh-my-pi).
