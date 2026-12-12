@@ -791,13 +791,8 @@ function Register-FzfUnifiedKeyBindings {
                 [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$buffer, [ref]$cursor)
                 if ($buffer.Contains("`n")) {
                     [Microsoft.PowerShell.PSConsoleReadLine]::NextLine()
-                } elseif ([string]::IsNullOrWhiteSpace($buffer)) {
-                    [Microsoft.PowerShell.PSConsoleReadLine]::NextHistory()
                 } else {
-                    # NextHistory ignores the typed text and is a no-op at the
-                    # newest entry. With input, open the picker prefiltered by
-                    # that input instead of silently doing nothing.
-                    Invoke-FzfUnifiedHistory
+                    [Microsoft.PowerShell.PSConsoleReadLine]::NextHistory()
                 }
             } catch {
                 # Ignore PSReadLine failures from a stale handler.
