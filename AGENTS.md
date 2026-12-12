@@ -425,13 +425,15 @@ Avoid both excessive caution that prevents progress and unjustified confidence t
 
 ### Modern CLI tools
 
-- Prefer ripgrep (`rg`) over `grep -r`, `fd` over `find`, `sd` over `sed -i`, and `jq`/`yq` for structured data.
-- Fall back to the POSIX tool only when the modern one is missing or a script must stay portable; check with `command -v rg` instead of assuming absence.
-- Chain tools in one command instead of many sequential calls, for example `rg -l pattern | xargs fd`, or `jq -r '.items[].name' file.json`, or `fd -e ts -x sd old new`.
-- Most of these tools are present on this machine, but availability differs per host: run `command -v <tool>` before relying on one, and prefer an installed tool over installing a new alternative.
-- Use `rg` and `fd` inside bash pipelines and delegated subagents; quoting and exit codes matter more than tool novelty.
+- Search with `rg -n -C 3 -- 'pattern' path` for matching lines and context. Locate files with `fd` or `rg --files`. Read a specific range with `bat -p --paging=never -r 20:60 -- file`.
+- Prefer `jq` for JSON, `yq` for YAML and `sd` for targeted replacements when installed. Keep shared scripts portable.
+- When unsure what's installed, check once with `command -v rg` in POSIX shells or `Get-Command rg,bat,cat.exe -CommandType Application -ErrorAction SilentlyContinue` in pwsh on Windows.
 
-Tool selection should follow the task, not dictate the workflow.
+### PowerShell on Windows (pwsh)
+
+- Prefer installed coreutils for plain text. Use `cat.exe -- "path with spaces.txt"` for small files, `head.exe -n 40 -- file` for previews and `tail.exe -n 80 -- file` for logs.
+- Use the `.exe` suffix to bypass aliases such as `cat` (`Get-Content`), `ls` (`Get-ChildItem`) and `sort` (`Sort-Object`). Non-interactive commands skip the profile's PSReadLine rewrites.
+- Reserve `Get-Content -LiteralPath $path -Raw` for a single string or a fallback when native readers are unavailable. Use PowerShell cmdlets for object pipelines and filesystem changes.
 
 ## 9. Safety & Change Boundaries
 
@@ -523,6 +525,7 @@ Use [Worktrunk](https://github.com/max-sixty/worktrunk) (`wt`) for git worktree 
 <!-- oooconf:mcp-servers:start -->
 - `context7`: documentation search and code examples for thousands of libraries
 - `dynadot`: Dynadot domain management (availability, registration, DNS, transfers) via OAuth
+- `emusks`: X/Twitter read and write toolkit (timelines, search, DMs, articles, posts) with cookie bootstrap and approval gate
 <!-- oooconf:mcp-servers:end -->
 
 ## Common Skills
