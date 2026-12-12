@@ -4,6 +4,27 @@
 # may call the private helpers defined there (Invoke-FzfUnifiedProcess,
 # Get-FzfUnifiedDefaultArguments, Get-FzfUnifiedPreviewPath, ...).
 
+# CompletionText is the exact text to insert and may already be quoted
+# ('.\a b.txt', '.\-dash.xml'). The preview takes the raw path: strip one
+# outer PowerShell quote layer, then escape it for embedding in the fzf
+# --preview single-quoted argument.
+function ConvertTo-FzfUnifiedCompletionPreviewArgument {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string]$CompletionText
+    )
+
+    if ([string]::IsNullOrEmpty($CompletionText)) {
+        return ''
+    }
+    $target = $CompletionText
+    if ($target.Length -ge 2 -and $target.StartsWith("'") -and $target.EndsWith("'")) {
+        $target = $target.Substring(1, $target.Length - 2) -replace "''", "'"
+    }
+    return ($target -replace "'", "''")
+}
+
 function Invoke-FzfUnifiedCompletion {
     [CmdletBinding()]
     param()
@@ -48,7 +69,11 @@ function Invoke-FzfUnifiedCompletion {
                 $display = $completionText
             }
 
-            $rows.Add($display + $tab + $completionText)
+            # CompletionText is the exact text to insert and may already be
+            # quoted; the preview needs the raw path with its own escaping.
+            $previewArg = ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText $completionText
+
+            $rows.Add($display + $tab + $completionText + $tab + $previewArg)
         }
 
         if ($env:OOODNAKOV_PSFZF_GIT -ne 'disabled' -and $line -match '^\s*git\s+(checkout|switch|diff|show|log|branch|merge|rebase)\b') {
@@ -71,7 +96,7 @@ function Invoke-FzfUnifiedCompletion {
 
                 foreach ($ref in $gitRefs) {
                     if ($known.Add($ref)) {
-                        $rows.Add($ref + $tab + $ref)
+                        $rows.Add($ref + $tab + $ref + $tab + $ref)
                     }
                 }
             } catch {
@@ -89,7 +114,7 @@ function Invoke-FzfUnifiedCompletion {
             '--with-nth', '1'
             '--height=~40%'
             '--header', 'ENTER: complete'
-            '--preview', ('& ' + $previewPath + " '{2}'")
+            '--preview', ('& ' + $previewPath + " '{3}'")
             '--preview-window', 'right,50%,border-left'
             '--bind', 'ctrl-/:toggle-preview'
         )

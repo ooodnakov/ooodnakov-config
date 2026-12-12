@@ -115,7 +115,16 @@ try {
         Assert-True ($fields[3] -eq 'new1') "field 4 is the command"
     }
 
-    Write-Host "`n6. Preview smoke tests..."
+    Write-Host "`n6. Checking completion preview escaping..."
+    $module = Get-Module PwshFzfUnified
+    $previewQuoted = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText "'.\a b.txt'" }
+    Assert-True ($previewQuoted -eq '.\a b.txt') "quoted completion text loses its insertion quotes for preview (got '$previewQuoted')"
+    $previewApostrophe = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText "'.\O''Brien.txt'" }
+    Assert-True ($previewApostrophe -eq ".\O''Brien.txt") "apostrophes are re-escaped for the preview argument (got '$previewApostrophe')"
+    $previewPlain = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText ".\-18-windows.xml" }
+    Assert-True ($previewPlain -eq ".\-18-windows.xml") "plain completion text is unchanged (got '$previewPlain')"
+
+    Write-Host "`n7. Preview smoke tests..."
     New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
     $sampleName = "sample-preview.txt"
     $samplePath = Join-Path $TempRoot $sampleName
