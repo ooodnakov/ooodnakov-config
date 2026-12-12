@@ -234,5 +234,8 @@ keybind = resize_pane/l=resize_split:right,1
 keybind = resize_pane/escape=deactivate_key_table
 keybind = resize_pane/q=deactivate_key_table
 
+keybind = global:super+grave_accent=toggle_quick_terminal
+quick-terminal-position = bottom
+quick-terminal-size = 50%
 # WezTerm's PaneSelect swap, tab-bar toggle, workspace picker, backdrop
 # cycling, and window-by-pixels resizing have no noctty action.
