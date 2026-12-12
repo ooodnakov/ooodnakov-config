@@ -28,6 +28,8 @@ oooconf agents install-scripts-build
 
 ## Shared policy sources
 
+Edit shared rules in `common-text.md` and run `oooconf agents sync` to update global instructions. Keep the root `AGENTS.md` project-specific so agents loading both files see the policy once.
+
 The shared AGENTS policy snippets are configured in:
 
 - `home/.config/ooodnakov/agents/config.json`

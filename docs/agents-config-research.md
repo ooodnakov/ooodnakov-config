@@ -29,7 +29,7 @@ Top 3 config settings to care about first:
 
 Why this matters for `oooconf`:
 
-- The repo keeps `AGENTS.md` as cross-agent policy source and mirrors policy text into global instruction files where applicable.
+- Global instruction files receive shared policy from `home/.config/ooodnakov/agents/common-text.md`. The root `AGENTS.md` holds project rules.
 - Claude MCP sync remains JSON-based and additive.
 
 ## Antigravity (App / CLI / IDE)
@@ -42,7 +42,7 @@ Top 3 config settings to care about first:
 
 Why this matters for `oooconf`:
 
-- Because Antigravity cumulatively loads `~/.gemini/AGENTS.md` alongside `~/.gemini/config/rules/*.md`, keeping the shared policy in `~/.gemini/AGENTS.md` and syncing `extras/antigravity.md` as an `extra_only` modular rule in `~/.gemini/config/rules/antigravity.md` (with `trigger: always_on` frontmatter) avoids duplicating the ~300-line shared block while keeping Antigravity-only rules separate.
+- Because Antigravity cumulatively loads `~/.gemini/AGENTS.md` alongside `~/.gemini/config/rules/*.md`, keeping the shared policy in `~/.gemini/AGENTS.md` and syncing `extras/antigravity.md` as an `extra_only` modular rule in `~/.gemini/config/rules/antigravity.md` (with `trigger: always_on` frontmatter) avoids duplicating the shared block while keeping Antigravity-only rules separate.
 - `agy` is detected via `agent_clis`, but installs and self-updates via Google's native installer (`agy update`), not npm/uv `agent_updates`.
 
 ## OpenCode
