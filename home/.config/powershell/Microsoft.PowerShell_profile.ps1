@@ -320,6 +320,12 @@ if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSReadLine)) {
 
 Set-Alias ll Get-ChildItem
 
+# Non-interactive shells skip the coreutils PSReadLine rewrite.
+if ($IsWindows -and (Get-Alias cat -Scope Global -ErrorAction Ignore).Definition -eq 'Get-Content' -and
+    (Get-Command cat.exe -CommandType Application -ErrorAction Ignore)) {
+    Remove-Alias cat -Scope Global
+}
+
 function gst {
     git status @args
 }
