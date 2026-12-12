@@ -125,6 +125,10 @@ try {
     $previewPlain = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText ".\-18-windows.xml" }
     Assert-True ((& $decode $previewPlain) -eq ".\-18-windows.xml") "plain completion text round-trips (got '$(& $decode $previewPlain)')"
     Assert-True ($previewPlain -match '^[0-9A-Fa-f]*$') "preview argument contains only hex digits (got '$previewPlain')"
+    $sampleCommand = "& 'C:\preview.ps1' ([Text.Encoding]::UTF8.GetString([Convert]::FromHexString('2E5C2E656E767263')))"
+    $sampleErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseInput($sampleCommand, [ref]$null, [ref]$sampleErrors) | Out-Null
+    Assert-True (@($sampleErrors).Count -eq 0) "hex preview command parses after fzf quoting"
 
     Write-Host "`n7. Preview smoke tests..."
     New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null

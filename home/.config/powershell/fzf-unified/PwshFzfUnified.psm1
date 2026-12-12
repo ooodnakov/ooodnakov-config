@@ -692,7 +692,7 @@ function Invoke-FzfUnifiedRipgrep {
     $query = $buffer -replace '\r?\n', ' '
     $reload = "rg --column --line-number --no-heading --color=always --smart-case --hidden --glob '!.git/*' {q}"
     $previewPath = (Get-FzfUnifiedPreviewPath) -replace "'", "''"
-    $preview = "& '$previewPath' '{1}:{2}'"
+    $preview = "& '$previewPath' {}"
 
     $arguments = @(Get-FzfUnifiedDefaultArguments)
     $arguments += '--disabled'

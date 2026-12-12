@@ -96,7 +96,8 @@ function Invoke-FzfUnifiedCompletion {
 
                 foreach ($ref in $gitRefs) {
                     if ($known.Add($ref)) {
-                        $rows.Add($ref + $tab + $ref + $tab + $ref)
+                        $previewRef = ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText $ref
+                        $rows.Add($ref + $tab + $ref + $tab + $previewRef)
                     }
                 }
             } catch {
@@ -114,7 +115,7 @@ function Invoke-FzfUnifiedCompletion {
             '--with-nth', '1'
             '--height=~40%'
             '--header', 'ENTER: complete'
-            '--preview', ('& ' + $previewPath + " ([Text.Encoding]::UTF8.GetString([Convert]::FromHexString('{3}')))")
+            '--preview', ('& ' + $previewPath + " ([Text.Encoding]::UTF8.GetString([Convert]::FromHexString({3})))")
             '--preview-window', 'right,50%,border-left'
             '--bind', 'ctrl-/:toggle-preview'
         )

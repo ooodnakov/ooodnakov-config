@@ -70,7 +70,7 @@ try {
     # fzf may hand us "<file>:<line>[:<column>]" (ripgrep style). Use it when the
     # literal path does not exist but the file part does.
     if (-not (Test-Path -LiteralPath $target)) {
-        if ($target -match '^(?<file>.+?):(?<line>[0-9]+)(?::[0-9]+)?$' -and (Test-Path -LiteralPath $Matches['file'])) {
+        if ($target -match '^(?<file>.+?):(?<line>[0-9]+)(?::[0-9]+)?(?::.*)?$' -and (Test-Path -LiteralPath $Matches['file'])) {
             $target = $Matches['file']
             if ($requestedLine -le 0) {
                 $requestedLine = [int]$Matches['line']
