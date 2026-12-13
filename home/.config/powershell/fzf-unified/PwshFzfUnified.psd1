@@ -1,6 +1,6 @@
 @{
     RootModule           = 'PwshFzfUnified.psm1'
-    ModuleVersion        = '1.1.1'
+    ModuleVersion        = '1.1.2'
     GUID                 = '2f0d6c34-8a51-4c7e-9d0b-6c3e5a7b9f21'
     Author               = 'ooodnakov'
     Description          = 'Single owned fzf integration for PowerShell: history, files, directories, ripgrep, and Tab completion.'

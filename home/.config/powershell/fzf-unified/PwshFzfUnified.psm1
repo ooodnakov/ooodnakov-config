@@ -14,6 +14,7 @@ $script:Settings = @{
 }
 
 $script:TransientPromptHandler = $null
+$script:RegisteredBindings = @{}
 
 # ---------------------------------------------------------------------------
 # fzf discovery and process plumbing
@@ -23,7 +24,7 @@ function Get-FzfUnifiedFzfPath {
     [CmdletBinding()]
     param()
 
-    $command = Get-Command -Name 'fzf' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $command = $ExecutionContext.InvokeCommand.GetCommand('fzf', [System.Management.Automation.CommandTypes]::Application)
     if ($null -eq $command) {
         return $null
     }
@@ -84,7 +85,7 @@ function ConvertTo-FzfUnifiedQuotedPath {
         [string]$Path
     )
 
-    if ($Path -match '[\s"'']') {
+    if ($Path -match '[\s"''`$;&|(){}<>@#,]') {
         return "'" + ($Path -replace "'", "''") + "'"
     }
     return $Path
@@ -143,19 +144,20 @@ function Invoke-FzfUnifiedProcessCore {
 
         if (-not $NoRedirectInput) {
             $writer = $process.StandardInput
-            if ($null -ne $InputLines) {
-                foreach ($line in $InputLines) {
-                    if ($NullDelimited) {
-                        $writer.Write([string]$line)
-                        $writer.Write([char]0)
-                    } else {
-                        $writer.Write([string]$line)
-                        $writer.Write("`n")
-                    }
+            try {
+                if ($InputLines.Length) {
+                    $separator = if ($NullDelimited) { "`0" } else { "`n" }
+                    $writer.Write([string]::Join($separator, $InputLines))
+                    $writer.Write($separator)
+                }
+            } catch [System.IO.IOException] {
+                # The user can close fzf while we are still feeding the pipe.
+                if (-not $process.WaitForExit(100)) { throw }
+            } finally {
+                try { $writer.Close() } catch [System.IO.IOException] {
+                    if (-not $process.HasExited) { throw }
                 }
             }
-            $writer.Flush()
-            $writer.Close()
         }
 
         $outputText = $outputTask.GetAwaiter().GetResult()
@@ -249,18 +251,37 @@ function Invoke-FzfUnifiedPromptPrepare {
     # before fzf starts.
     if ($null -ne $script:TransientPromptHandler) {
         try {
-            & $script:TransientPromptHandler
+            $null = & $script:TransientPromptHandler
         } catch {
             # Transient prompt collapse is cosmetic; the picker still runs.
         }
     }
 }
 
+function Get-FzfUnifiedPromptRow {
+    param([int]$BeforePicker, [int]$AfterPicker, [int]$InputRows)
+
+    # A height-limited fzf can scroll the terminal. PSReadLine still remembers
+    # the old row, so explicitly re-anchor it only if the cursor moved up.
+    if ($AfterPicker -ge $BeforePicker) { return $null }
+    $extra = (Get-PSReadLineOption).ExtraPromptLineCount
+    return [math]::Max(0, $AfterPicker - $InputRows - $extra)
+}
+
 function Invoke-FzfUnifiedPromptRestore {
+    param([int]$BeforePicker = -1, [int]$InputRows = 0)
+
     $previousEncoding = [Console]::OutputEncoding
     try {
         [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-        [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+        $top = if ($BeforePicker -ge 0) {
+            Get-FzfUnifiedPromptRow -BeforePicker $BeforePicker -AfterPicker ([Console]::CursorTop) -InputRows $InputRows
+        }
+        if ($null -ne $top) {
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt($null, [int]$top)
+        } else {
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+        }
     } catch {
         # Prompt redraw is cosmetic.
     } finally {
@@ -350,16 +371,8 @@ function Format-FzfUnifiedAnsiText {
 # History
 # ---------------------------------------------------------------------------
 
-function ConvertFrom-FzfUnifiedHistoryLines {
-    [CmdletBinding()]
-    param(
-        [AllowNull()]
-        [AllowEmptyCollection()]
-        [string[]]$Lines,
-
-        [AllowNull()]
-        [hashtable]$TimestampByCommand
-    )
+function Get-FzfUnifiedHistoryCommands {
+    param([string[]]$Lines)
 
     $commands = [System.Collections.Generic.List[string]]::new()
     $buffer = $null
@@ -369,7 +382,7 @@ function ConvertFrom-FzfUnifiedHistoryLines {
             if ($null -eq $line) {
                 continue
             }
-            if ($line -match '^\s*$') {
+            if ($null -eq $buffer -and [string]::IsNullOrWhiteSpace($line)) {
                 continue
             }
             if ($line.EndsWith('`')) {
@@ -395,26 +408,50 @@ function ConvertFrom-FzfUnifiedHistoryLines {
     }
 
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    $entries = [System.Collections.Generic.List[object]]::new()
+    $unique = [System.Collections.Generic.List[string]]::new()
     for ($index = $commands.Count - 1; $index -ge 0; $index--) {
         $command = $commands[$index]
-        if (-not $seen.Add($command)) {
-            continue
-        }
+        if ($seen.Add($command)) { $unique.Add($command) }
+    }
+    return ,$unique.ToArray()
+}
+
+function ConvertFrom-FzfUnifiedHistoryLines {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [string[]]$Lines,
+
+        [AllowNull()]
+        [hashtable]$TimestampByCommand
+    )
+
+    $rank = 0
+    foreach ($command in (Get-FzfUnifiedHistoryCommands -Lines $Lines)) {
         $timestamp = $null
         if ($null -ne $TimestampByCommand -and $TimestampByCommand.ContainsKey($command)) {
             $timestamp = $TimestampByCommand[$command]
         }
-        $entries.Add([pscustomobject]@{
-                Rank      = $entries.Count + 1
-                Command   = $command
-                Timestamp = $timestamp
-            })
+        [pscustomobject]@{
+            Rank      = ++$rank
+            Command   = $command
+            Timestamp = $timestamp
+        }
     }
+}
 
-    foreach ($entry in $entries) {
-        $entry
-    }
+function Get-FzfUnifiedHistoryRowFormat {
+    param([int]$RankWidth, [hashtable]$Colors)
+
+    # Build ANSI wrappers once per picker. A string '-' ignores both date formats.
+    if ($null -eq $Colors) { $Colors = @{} }
+    $width = [math]::Max(1, $RankWidth)
+    $rank = Format-FzfUnifiedAnsiText -Text "{0,$width}" -Sgr $Colors['Event']
+    $date = Format-FzfUnifiedAnsiText -Text '{1:yyyy-MM-dd}' -Sgr $Colors['Date']
+    $time = Format-FzfUnifiedAnsiText -Text '{1:HH:mm:ss}' -Sgr $Colors['Time']
+    $command = Format-FzfUnifiedAnsiText -Text '{2}' -Sgr $Colors['Command']
+    return "$rank $date $time $command"
 }
 
 function Format-FzfUnifiedHistoryRow {
@@ -429,44 +466,17 @@ function Format-FzfUnifiedHistoryRow {
         [hashtable]$Colors
     )
 
-    if ($null -eq $Colors) {
-        $Colors = @{}
-    }
-    if ($RankWidth -lt 1) {
-        $RankWidth = 1
-    }
-
-    $rankText = ([string]$Entry.Rank).PadLeft($RankWidth)
-    $dateText = '-'
-    $timeText = '-'
+    $format = Get-FzfUnifiedHistoryRowFormat -RankWidth $RankWidth -Colors $Colors
+    $timestamp = '-'
     if ($null -ne $Entry.Timestamp) {
-        $timestamp = $Entry.Timestamp
-        if ($timestamp -isnot [datetime]) {
-            try {
-                $timestamp = [datetime]$timestamp
-            } catch {
-                $timestamp = $null
-            }
-        }
-        if ($null -ne $timestamp) {
-            $dateText = $timestamp.ToString('yyyy-MM-dd')
-            $timeText = $timestamp.ToString('HH:mm:ss')
-        }
+        try { $timestamp = [datetime]$Entry.Timestamp } catch {}
     }
-
-    $rankField = Format-FzfUnifiedAnsiText -Text $rankText -Sgr ([string]$Colors['Event'])
-    $dateField = Format-FzfUnifiedAnsiText -Text $dateText -Sgr ([string]$Colors['Date'])
-    $timeField = Format-FzfUnifiedAnsiText -Text $timeText -Sgr ([string]$Colors['Time'])
-    $commandField = Format-FzfUnifiedAnsiText -Text ([string]$Entry.Command) -Sgr ([string]$Colors['Command'])
-
-    return "$rankField $dateField $timeField $commandField"
+    return $format -f $Entry.Rank, $timestamp, $Entry.Command
 }
 
 function Invoke-FzfUnifiedHistory {
     [CmdletBinding()]
     param()
-
-    Invoke-FzfUnifiedPromptPrepare
 
     $historyPath = $null
     try {
@@ -497,7 +507,7 @@ function Invoke-FzfUnifiedHistory {
         }
     }
 
-    $timestamps = @{}
+    $timestamps = [hashtable]::new([StringComparer]::Ordinal)
     foreach ($item in @(Get-History -ErrorAction SilentlyContinue)) {
         if ([string]::IsNullOrEmpty($item.CommandLine)) {
             continue
@@ -505,19 +515,13 @@ function Invoke-FzfUnifiedHistory {
         $timestamps[$item.CommandLine] = $item.StartExecutionTime
     }
 
-    $entries = @(ConvertFrom-FzfUnifiedHistoryLines -Lines $historyLines.ToArray() -TimestampByCommand $timestamps)
-
-    $rankWidth = 1
-    foreach ($entry in $entries) {
-        $width = ([string]$entry.Rank).Length
-        if ($width -gt $rankWidth) {
-            $rankWidth = $width
-        }
-    }
-
-    $colors = Get-FzfUnifiedThemeColors
-    $rows = foreach ($entry in $entries) {
-        Format-FzfUnifiedHistoryRow -Entry $entry -RankWidth $rankWidth -Colors $colors
+    $commands = Get-FzfUnifiedHistoryCommands -Lines $historyLines.ToArray()
+    if (-not $commands.Length) { return }
+    $format = Get-FzfUnifiedHistoryRowFormat -RankWidth ($commands.Length.ToString().Length) -Colors (Get-FzfUnifiedThemeColors)
+    $rows = [string[]]::new($commands.Length)
+    for ($i = 0; $i -lt $commands.Length; $i++) {
+        $command = $commands[$i]
+        $rows[$i] = $format -f ($i + 1), ($timestamps[$command] ?? '-'), $command
     }
 
     # Prefill the picker with the current buffer, flattened to a single line,
@@ -548,7 +552,32 @@ function Invoke-FzfUnifiedHistory {
         $arguments += @($extraArguments -split '\s+' | Where-Object { $_ })
     }
 
-    $result = Invoke-FzfUnifiedProcess -Arguments $arguments -InputLines @($rows) -NullDelimited
+    Invoke-FzfUnifiedPromptPrepare
+    $beforePicker = -1
+    $inputRows = 0
+    try {
+        try {
+            if (-not [Console]::IsOutputRedirected) {
+                $beforePicker = [Console]::CursorTop
+                if ($cursor -gt 0) {
+                    # Let PSReadLine measure wrapped lines and wide characters.
+                    [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition(0)
+                    try {
+                        $inputRows = $beforePicker - [Console]::CursorTop
+                    } finally {
+                        [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($cursor)
+                    }
+                }
+            }
+        } catch {
+            # Some hosts have no addressable console.
+            $beforePicker = -1
+        }
+        $result = Invoke-FzfUnifiedProcess -Arguments $arguments -InputLines $rows -NullDelimited
+    } finally {
+        # Replace() moves the cursor, so restore first while the row is reliable.
+        Invoke-FzfUnifiedPromptRestore -BeforePicker $beforePicker -InputRows $inputRows
+    }
 
     if ($result.ExitCode -eq 0 -and $result.Lines.Count -gt 0) {
         $key = ([string]$result.Lines[0]).Trim()
@@ -562,9 +591,8 @@ function Invoke-FzfUnifiedHistory {
             # is authoritative even if fzf rewrites whitespace in the row.
             if ($selected -match '^\s*(\d+)\s') {
                 $rank = [int]$Matches[1]
-                $entry = $entries | Where-Object { $_.Rank -eq $rank } | Select-Object -First 1
-                if ($null -ne $entry) {
-                    $command = [string]$entry.Command
+                if ($rank -ge 1 -and $rank -le $commands.Length) {
+                    $command = $commands[$rank - 1]
                 }
             }
 
@@ -589,8 +617,6 @@ function Invoke-FzfUnifiedHistory {
             }
         }
     }
-
-    Invoke-FzfUnifiedPromptRestore
 }
 
 # ---------------------------------------------------------------------------
@@ -601,8 +627,8 @@ function Invoke-FzfUnifiedFiles {
     [CmdletBinding()]
     param()
 
-    $previewPath = (Get-FzfUnifiedPreviewPath) -replace "'", "''"
-    $preview = "& '$previewPath' {}"
+    # Pass fzf's temporary file, keeping arbitrary names out of the shell command.
+    $preview = "$(Get-FzfUnifiedPreviewCommand) -SelectionFile {f}"
 
     $arguments = @(Get-FzfUnifiedDefaultArguments)
     $arguments += '--walker=file,dir,follow,hidden'
@@ -645,8 +671,7 @@ function Invoke-FzfUnifiedDirectories {
     [CmdletBinding()]
     param()
 
-    $previewPath = (Get-FzfUnifiedPreviewPath) -replace "'", "''"
-    $preview = "& '$previewPath' {}"
+    $preview = "$(Get-FzfUnifiedPreviewCommand) -SelectionFile {f}"
 
     $arguments = @(Get-FzfUnifiedDefaultArguments)
     $arguments += '--walker=dir,follow,hidden'
@@ -690,12 +715,13 @@ function Invoke-FzfUnifiedRipgrep {
     }
 
     $query = $buffer -replace '\r?\n', ' '
-    $reload = "rg --column --line-number --no-heading --color=always --smart-case --hidden --glob '!.git/*' {q}"
-    $previewPath = (Get-FzfUnifiedPreviewPath) -replace "'", "''"
-    $preview = "& '$previewPath' {}"
+    # An empty pattern would enumerate every line in the entire tree.
+    $reload = 'if ($env:FZF_QUERY) { rg --column --line-number --no-heading --color=always --smart-case --hidden --glob ''!.git/*'' -- $env:FZF_QUERY . }'
+    $preview = "$(Get-FzfUnifiedPreviewCommand) -SelectionFile {f}"
 
     $arguments = @(Get-FzfUnifiedDefaultArguments)
     $arguments += '--disabled'
+    $arguments += '--ansi'
     $arguments += '--query', $query
     $arguments += '--scheme=default'
     $arguments += '--prompt', 'rg> '
@@ -704,7 +730,7 @@ function Invoke-FzfUnifiedRipgrep {
     $arguments += '--bind', "change:reload:$reload"
     $arguments += '--delimiter', ':'
     $arguments += '--preview', $preview
-    $arguments += '--preview-window', 'up,60%,border-bottom,+{2}+3/3,~3'
+    $arguments += '--preview-window', 'up,60%,border-bottom'
 
     Invoke-FzfUnifiedPromptPrepare
     try {
@@ -718,19 +744,9 @@ function Invoke-FzfUnifiedRipgrep {
             return
         }
 
-        $file = $null
-        $lineNumber = $null
-        if ($selection -match '^(?<file>.+?):(?<line>\d+)(?::\d+)?(?::|$)') {
-            $file = [string]$Matches['file']
-            $lineNumber = [string]$Matches['line']
-        } else {
-            $parts = $selection -split ':'
-            if ($parts.Count -lt 2) {
-                return
-            }
-            $file = [string]$parts[0]
-            $lineNumber = [string]$parts[1]
-        }
+        if ($selection -notmatch '^(?<file>.+?):(?<line>\d+):\d+:') { return }
+        $file = [string]$Matches['file']
+        $lineNumber = [string]$Matches['line']
 
         $editor = 'code'
         if (-not [string]::IsNullOrWhiteSpace($env:FZF_UNIFIED_EDITOR)) {
@@ -811,49 +827,32 @@ function Register-FzfUnifiedKeyBindings {
     $bindings['Alt+с'] = $bindings['Alt+c']
 
     foreach ($chord in $bindings.Keys) {
-        $handler = $bindings[$chord]
-        try {
-            Set-PSReadLineKeyHandler -Chord $chord -ScriptBlock $handler -WarningAction SilentlyContinue
-        } catch {
-            # Some hosts reject a chord; keep binding the rest.
-        }
-        try {
-            Set-PSReadLineKeyHandler -Chord $chord -ViMode Insert -ScriptBlock $handler -WarningAction SilentlyContinue
-        } catch {
-            # Vi insert mode may not be available.
-        }
-        try {
-            Set-PSReadLineKeyHandler -Chord $chord -ViMode Command -ScriptBlock $handler -WarningAction SilentlyContinue
-        } catch {
-            # Vi command mode may not be available.
+        foreach ($mode in @('', 'Insert', 'Command')) {
+            $binding = @{ Chord = $chord; WarningAction = 'SilentlyContinue'; ErrorAction = 'Stop' }
+            if ($mode) { $binding.ViMode = $mode }
+            try {
+                Set-PSReadLineKeyHandler @binding -ScriptBlock $bindings[$chord]
+                $script:RegisteredBindings["$chord/$mode"] = $binding
+            } catch {
+                # Not every host supports every chord and Vi mode.
+            }
         }
     }
-
 }
 
 function Unregister-FzfUnifiedKeyBindings {
     [CmdletBinding()]
     param()
 
-    $chords = @('Ctrl+r', 'Ctrl+t', 'Alt+c', 'Alt+с', 'Ctrl+g', 'Tab', 'UpArrow', 'DownArrow')
-    foreach ($chord in $chords) {
+    # A disabled import (or disabled Tab) must leave existing bindings alone.
+    foreach ($binding in $script:RegisteredBindings.Values) {
         try {
-            Remove-PSReadLineKeyHandler -Chord $chord -WarningAction SilentlyContinue
+            Remove-PSReadLineKeyHandler @binding
         } catch {
             # Handler may not be registered in this mode.
         }
-        try {
-            Remove-PSReadLineKeyHandler -Chord $chord -ViMode Insert -WarningAction SilentlyContinue
-        } catch {
-            # Vi insert mode may not be available.
-        }
-        try {
-            Remove-PSReadLineKeyHandler -Chord $chord -ViMode Command -WarningAction SilentlyContinue
-        } catch {
-            # Vi command mode may not be available.
-        }
     }
-
+    $script:RegisteredBindings.Clear()
 }
 
 # ---------------------------------------------------------------------------
@@ -873,10 +872,9 @@ try {
 }
 
 if (
+    $interactiveHost -and
     $env:OOODNAKOV_FZF_UNIFIED -ne 'disabled' -and
-    -not [string]::IsNullOrEmpty((Get-FzfUnifiedFzfPath)) -and
-    $null -ne (Get-Command -Name 'Set-PSReadLineKeyHandler' -ErrorAction SilentlyContinue) -and
-    $interactiveHost
+    $null -ne (Get-Command -Name 'Set-PSReadLineKeyHandler' -ErrorAction SilentlyContinue)
 ) {
     try {
         Register-FzfUnifiedKeyBindings

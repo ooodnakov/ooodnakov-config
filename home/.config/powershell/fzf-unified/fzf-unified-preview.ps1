@@ -11,7 +11,9 @@ param(
     [string]$Path,
 
     [Parameter(Position = 1)]
-    [int]$Line = 0
+    [int]$Line = 0,
+
+    [string]$SelectionFile
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -27,8 +29,7 @@ try {
 
 function Get-FzfUnifiedCommandPath {
     param([string]$Name)
-    $cmd = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1
+    $cmd = $ExecutionContext.InvokeCommand.GetCommand($Name, [System.Management.Automation.CommandTypes]::Application)
     if ($cmd) { return $cmd.Source }
     return $null
 }
@@ -60,30 +61,33 @@ $imageExtensions = @('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '
 $archiveExtensions = @('.zip', '.tar', '.gz', '.tgz', '.bz2', '.xz', '.7z', '.rar')
 
 try {
+    if ($SelectionFile) {
+        $Path = [IO.File]::ReadAllText($SelectionFile).TrimEnd("`r", "`n")
+    }
     if ([string]::IsNullOrWhiteSpace($Path)) {
         exit 0
     }
 
-    $target = Resolve-FzfUnifiedTildePath -Value $Path.Trim()
+    $target = Resolve-FzfUnifiedTildePath -Value $Path
     $requestedLine = $Line
 
     # fzf may hand us "<file>:<line>[:<column>]" (ripgrep style). Use it when the
     # literal path does not exist but the file part does.
-    if (-not (Test-Path -LiteralPath $target)) {
-        if ($target -match '^(?<file>.+?):(?<line>[0-9]+)(?::[0-9]+)?(?::.*)?$' -and (Test-Path -LiteralPath $Matches['file'])) {
+    $item = Get-Item -LiteralPath $target -Force
+    if (-not $item) {
+        if ($target -match '^(?<file>.+?):(?<line>[0-9]+)(?::[0-9]+)?(?::.*)?$') {
             $target = $Matches['file']
+            $item = Get-Item -LiteralPath $target -Force
             if ($requestedLine -le 0) {
                 $requestedLine = [int]$Matches['line']
             }
         }
     }
 
-    if (-not (Test-Path -LiteralPath $target)) {
+    if (-not $item) {
         Write-Host "not found: $target"
         exit 0
     }
-
-    $item = Get-Item -LiteralPath $target -Force
 
     # Symlinked files/directories: show the link, then preview the resolved target.
     if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
@@ -109,11 +113,8 @@ try {
     if ($item.PSIsContainer) {
         $git = Get-FzfUnifiedCommandPath -Name 'git'
         if ($git) {
-            $inside = & $git -C $fullPath rev-parse --is-inside-work-tree 2>$null | Select-Object -First 1
-            if ("$inside".Trim() -eq 'true') {
-                & $git -C $fullPath status --short --branch 2>$null | Select-Object -First 40
-                Write-Host ''
-            }
+            & $git --no-optional-locks -C $fullPath status --short --branch 2>$null | Select-Object -First 40
+            if ($LASTEXITCODE -eq 0) { Write-Host '' }
         }
 
         $eza = Get-FzfUnifiedCommandPath -Name 'eza'
@@ -122,7 +123,7 @@ try {
             exit 0
         }
 
-        $tree = Get-FzfUnifiedCommandPath -Name 'tree'
+        $tree = if (-not $IsWindows) { Get-FzfUnifiedCommandPath -Name 'tree' }
         if ($tree) {
             & $tree -C -L 1 -- $fullPath
             exit 0
@@ -135,7 +136,7 @@ try {
     }
 
     # Sniff the first 8 KiB once: image magic + binary detection.
-    $head = New-Object byte[] 8192
+    $head = [byte[]]::new(8192)
     $headCount = 0
     try {
         $stream = [System.IO.File]::OpenRead($fullPath)
@@ -185,24 +186,24 @@ try {
         exit 0
     }
 
-    $hasNul = $false
-    for ($i = 0; $i -lt $headCount; $i++) {
-        if ($head[$i] -eq 0) {
-            $hasNul = $true
-            break
-        }
-    }
-
-    if ($hasNul) {
+    if ([array]::IndexOf($head, [byte]0, 0, $headCount) -ge 0) {
         $kind = if ($extension) { $extension.TrimStart('.').ToUpperInvariant() } else { 'binary' }
         Write-Host "binary: $($item.Name) ($($item.Length) bytes, $kind)"
-        Format-Hex -Path $fullPath -Count 256
+        Format-Hex -LiteralPath $fullPath -Count 256
         exit 0
     }
 
+    # Center ripgrep hits locally so even a hit far past line 500 is visible.
+    $first = 1
+    $last = 500
+    if ($requestedLine -gt 0) {
+        $height = if ($env:FZF_PREVIEW_LINES) { [int]$env:FZF_PREVIEW_LINES } else { 24 }
+        $first = [math]::Max(1, $requestedLine - ($height -shr 1))
+        $last = $requestedLine + 250
+    }
     $bat = Get-FzfUnifiedCommandPath -Name 'bat'
     if ($bat) {
-        $batArgs = @('--style=numbers', '--color=always', '--pager=never', '--line-range', ':500')
+        $batArgs = @('--style=numbers', '--color=always', '--pager=never', '--line-range', "$($first):$last")
         if ($requestedLine -gt 0) {
             $batArgs += @('--highlight-line', "$requestedLine")
         }
@@ -212,7 +213,8 @@ try {
         if ($requestedLine -gt 0) {
             Write-Host "# line $requestedLine"
         }
-        Get-Content -LiteralPath $fullPath -TotalCount 500
+        $lines = [Linq.Enumerable]::Skip([IO.File]::ReadLines($fullPath), ($first - 1))
+        [Linq.Enumerable]::Take($lines, ($last - $first + 1))
     }
     exit 0
 } catch {

@@ -115,23 +115,110 @@ try {
         Assert-True ($fields[3] -eq 'new1') "field 4 is the command"
     }
 
-    Write-Host "`n6. Checking completion preview arguments..."
+    Write-Host "`n6. Checking the history picker and completion rows..."
     $module = Get-Module PwshFzfUnified
+    New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
+    $historyFile = Join-Path $TempRoot 'history.txt'
+    Set-Content -LiteralPath $historyFile -Value @('old', 'OLD', 'old', 'multi `', '  ', 'next {0}')
+    $probe = & $module {
+        param($File)
+        $state = @{ Restores = 0 }
+        function Get-PSReadLineOption { @{ HistorySavePath = $File } }
+        function Get-History { @{ CommandLine = 'old'; StartExecutionTime = [datetime]'2024-01-02 03:04:05' } }
+        function Invoke-FzfUnifiedPromptRestore { $state.Restores++ }
+        function Set-Clipboard { param($Value) $state.Copied = $Value }
+        function Invoke-FzfUnifiedProcess {
+            param($Arguments, $InputLines, [switch]$NullDelimited)
+            $state.Rows = $InputLines
+            $state.Nul = $NullDelimited.IsPresent
+            @{ ExitCode = 0; Lines = @('ctrl-y', '3 - - display only') }
+        }
+        Invoke-FzfUnifiedHistory
+        $state
+    } $historyFile
+    Assert-True ($probe.Nul -and $probe.Rows.Count -eq 4) "history picker sends distinct commands with NUL separators"
+    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[1]) -ceq "2 - - multi `n  ") "blank continuation terminates a multiline command"
+    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[2]) -ceq '3 2024-01-02 03:04:05 old') "picker and public formatter agree on timestamps"
+    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[3]) -ceq '4 - - OLD') "timestamps are case-sensitive"
+    Assert-True ($probe.Copied -ceq 'old' -and $probe.Restores -eq 1) "Ctrl-Y copies the original command by rank and restores the prompt"
+    $positions = & $module {
+        function Get-PSReadLineOption { @{ ExtraPromptLineCount = $extraLines } }
+        $extraLines = 0
+        $scrolled = Get-FzfUnifiedPromptRow -BeforePicker 22 -AfterPicker 13
+        $repeated = Get-FzfUnifiedPromptRow -BeforePicker 13 -AfterPicker 13
+        $extraLines = 1
+        $wrapped = Get-FzfUnifiedPromptRow -BeforePicker 22 -AfterPicker 13 -InputRows 2
+        $clipped = Get-FzfUnifiedPromptRow -BeforePicker 5 -AfterPicker 1 -InputRows 2
+        @{ Scrolled = $scrolled; Repeated = $repeated; Wrapped = $wrapped; Clipped = $clipped }
+    }
+    Assert-True ($positions.Scrolled -eq 13 -and $null -eq $positions.Repeated) "history follows the scrolled prompt once without drifting on repeated Esc"
+    Assert-True ($positions.Wrapped -eq 10 -and $positions.Clipped -eq 0) "prompt accounts for wrapped input and stays inside the console"
+
+    $candidates = @(
+        [pscustomobject]@{ ListItemText = 'first'; CompletionText = "'.\a b.txt'" }
+        [pscustomobject]@{ ListItemText = 'second'; CompletionText = "'.\O''Brien.txt'" }
+        [pscustomobject]@{ ListItemText = 'third'; CompletionText = '.\-18-windows.xml' }
+        [pscustomobject]@{ ListItemText = "fourth`titem"; CompletionText = "'тест`t`nabc'" }
+    )
+    $rows = & $module { param($c) ConvertTo-FzfUnifiedCompletionRows $c } $candidates
     $decode = { param($hex) [System.Text.Encoding]::UTF8.GetString([Convert]::FromHexString($hex)) }
-    $previewQuoted = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText "'.\a b.txt'" }
+    $previewQuoted = $rows[0].Split("`t")[2]
     Assert-True ((& $decode $previewQuoted) -eq '.\a b.txt') "quoted completion text decodes to its raw path (got '$(& $decode $previewQuoted)')"
-    $previewApostrophe = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText "'.\O''Brien.txt'" }
+    $previewApostrophe = $rows[1].Split("`t")[2]
     Assert-True ((& $decode $previewApostrophe) -eq ".\O'Brien.txt") "apostrophes survive hex encoding (got '$(& $decode $previewApostrophe)')"
-    $previewPlain = & $module { ConvertTo-FzfUnifiedCompletionPreviewArgument -CompletionText ".\-18-windows.xml" }
+    $previewPlain = $rows[2].Split("`t")[2]
     Assert-True ((& $decode $previewPlain) -eq ".\-18-windows.xml") "plain completion text round-trips (got '$(& $decode $previewPlain)')"
     Assert-True ($previewPlain -match '^[0-9A-Fa-f]*$') "preview argument contains only hex digits (got '$previewPlain')"
-    $sampleCommand = "& 'C:\preview.ps1' ([Text.Encoding]::UTF8.GetString([Convert]::FromHexString('2E5C2E656E767263')))"
+    $pick = & $module {
+        param($c)
+        $state = @{ Opens = 0; Restores = 0 }
+        function Invoke-FzfUnifiedPromptRestore { $state.Restores++ }
+        function Invoke-FzfUnifiedProcess {
+            param($Arguments, $InputLines, [switch]$NullDelimited)
+            $state.Opens++
+            $state.Preview = $Arguments[$Arguments.IndexOf('--preview') + 1]
+            if ($state.Opens -eq 2) { return @{ ExitCode = 130; Lines = @() } }
+            @{ ExitCode = 0; Lines = @($InputLines[3]) }
+        }
+        $state.Single = Select-FzfUnifiedCompletion @($c[0])
+        $state.Selected = Select-FzfUnifiedCompletion $c
+        $state.Cancelled = Select-FzfUnifiedCompletion $c
+        $state
+    } $candidates
+    Assert-True ($pick.Single -ceq $candidates[0].CompletionText -and $pick.Opens -eq 2) "single candidate skips fzf"
+    Assert-True ($pick.Selected -ceq $candidates[3].CompletionText) "selection preserves exact text without extra fields"
+    Assert-True ($null -eq $pick.Cancelled -and $pick.Restores -eq 2) "cancel inserts nothing and repaints once"
+    $sampleCommand = $pick.Preview.Replace('{3}', "'$previewQuoted'")
     $sampleErrors = $null
     [System.Management.Automation.Language.Parser]::ParseInput($sampleCommand, [ref]$null, [ref]$sampleErrors) | Out-Null
     Assert-True (@($sampleErrors).Count -eq 0) "hex preview command parses after fzf quoting"
+    $gitRefs = & $module {
+        function git { $global:LASTEXITCODE = 0; 'main'; 'maint'; 'topic' }
+        Get-FzfUnifiedGitRefs -Candidates @() -Prefix 'mai'
+        Get-FzfUnifiedGitRefs -Candidates @([pscustomobject]@{ CompletionText = 'main' }) -Prefix 'mai'
+    }
+    Assert-True (($gitRefs.CompletionText -join ',') -ceq 'main,maint,maint') "Git filters by prefix and deduplicates with zero or one native candidate"
+
+    if (Get-Command fzf -CommandType Application -ErrorAction SilentlyContinue) {
+        $actualPick = & $module {
+            param($c)
+            function Invoke-FzfUnifiedPromptRestore {}
+            function Invoke-FzfUnifiedProcess {
+                param($Arguments, $InputLines, [switch]$NullDelimited)
+                Invoke-FzfUnifiedProcessCore -Arguments ($Arguments + '--filter=second') -InputLines $InputLines -NullDelimited:$NullDelimited
+            }
+            Select-FzfUnifiedCompletion $c
+        } $candidates
+        Assert-True ($actualPick -ceq $candidates[1].CompletionText) "real fzf returns the quoted completion without preview hex"
+    }
+
+    $untouched = & $module {
+        function Remove-PSReadLineKeyHandler { 'removed' }
+        Unregister-FzfUnifiedKeyBindings
+    }
+    Assert-True ($null -eq $untouched) "unloading a disabled module leaves existing key handlers alone"
 
     Write-Host "`n7. Preview smoke tests..."
-    New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
     $sampleName = "sample-preview.txt"
     $samplePath = Join-Path $TempRoot $sampleName
     $marker = "FZFUNIFIEDMARKER"
@@ -146,6 +233,13 @@ try {
     $fileExit = $LASTEXITCODE
     Assert-True ($fileExit -eq 0) "preview of a file exits 0 (got $fileExit)"
     Assert-True ($fileOutput -match [regex]::Escape($marker)) "preview of a file shows its content"
+
+    $longPath = Join-Path $TempRoot "O'Brien-тест.txt"
+    [IO.File]::WriteAllText($longPath, "first-only`n" + ("filler`n" * 600) + $marker)
+    $selection = Join-Path $TempRoot 'selection.txt'
+    Set-Content -LiteralPath $selection -Value "$($longPath):602:1:$marker" -Encoding utf8
+    $lateHit = & pwsh -NoProfile -NonInteractive -File $PreviewScript -SelectionFile $selection 2>&1 | Out-String
+    Assert-True ($lateHit.Contains($marker) -and -not $lateHit.Contains('first-only')) "preview centers a late hit in a path containing an apostrophe"
 
     $missingPath = Join-Path $TempRoot ("missing-" + [guid]::NewGuid().ToString("N"))
     $missingOutput = (& pwsh -NoProfile -NonInteractive -File $PreviewScript $missingPath 2>&1 | Out-String)
