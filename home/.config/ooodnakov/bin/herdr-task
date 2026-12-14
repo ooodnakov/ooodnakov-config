@@ -196,12 +196,15 @@ def task_show(args: argparse.Namespace) -> None:
 def task_rm(args: argparse.Namespace) -> None:
     folder = folder_for(args.folder)
     with edit_list("tasks", "tasks", folder) as data:
-        task = find(data["tasks"], args.id)
-        data["tasks"] = [item for item in data["tasks"] if item is not task]
+        # Every id is checked before anything changes: find() fails inside the
+        # lock, so one bad id leaves the list exactly as it was.
+        tasks = [find(data["tasks"], item_id) for item_id in dict.fromkeys(args.id)]
+        removed = {task["id"] for task in tasks}
+        data["tasks"] = [item for item in data["tasks"] if item.get("id") not in removed]
         for item in data["tasks"]:
-            if task["id"] in (item.get("deps") or []):
-                item["deps"] = [dep for dep in item["deps"] if dep != task["id"]]
-    emit(args, task, f"removed {task['id']}")
+            if any(dep in removed for dep in item.get("deps") or []):
+                item["deps"] = [dep for dep in item["deps"] if dep not in removed]
+    emit(args, tasks[0] if len(tasks) == 1 else tasks, "\n".join(f"removed {task['id']}" for task in tasks))
 
 
 def task_path(args: argparse.Namespace) -> None:
@@ -430,8 +433,8 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("id")
     show.set_defaults(handler=task_show)
 
-    remove = commands.add_parser("rm", parents=[common], help="remove a task")
-    remove.add_argument("id")
+    remove = commands.add_parser("rm", parents=[common], help="remove one or more tasks")
+    remove.add_argument("id", nargs="+", help="one or more task ids")
     remove.set_defaults(handler=task_rm)
 
     depend = commands.add_parser("dep", parents=[common], help="make a task wait for other tasks")

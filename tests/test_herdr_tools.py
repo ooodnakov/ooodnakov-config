@@ -384,6 +384,32 @@ def test_task_dependencies_gate_ready_and_spawn(tmp_path: Path, tools, capsys: p
     assert json.loads(capsys.readouterr().out)["deps"] == []
 
 
+def test_rm_removes_a_group_atomically(tmp_path: Path, tools, capsys: pytest.CaptureFixture[str]) -> None:
+    task, _ = tools
+    folder = str(tmp_path / "repo")
+
+    ids = []
+    for title in ("Plan", "Build", "Ship"):
+        assert task.main(["add", title, "--folder", folder]) == 0
+        ids.append(capsys.readouterr().out.split()[0])
+    plan, build, ship = ids
+    assert task.main(["dep", build, plan, "--folder", folder]) == 0
+    assert task.main(["dep", ship, build, "--folder", folder]) == 0
+    capsys.readouterr()
+
+    # One command removes the group: a line per task, and the survivor forgets them.
+    assert task.main(["rm", plan, build, "--folder", folder]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"removed {plan}", f"removed {build}"]
+    assert task.main(["show", "--json", ship, "--folder", folder]) == 0
+    assert json.loads(capsys.readouterr().out)["deps"] == []
+
+    # One unknown id refuses the whole group, so nothing is removed.
+    assert task.main(["rm", ship, "t-000000-ffffff", "--folder", folder]) == 1
+    assert "no such id" in capsys.readouterr().err
+    assert task.main(["list", "--folder", folder]) == 0
+    assert ship in capsys.readouterr().out
+
+
 def test_spawn_sanitises_the_terminal_name(tmp_path: Path, tools, capsys: pytest.CaptureFixture[str]) -> None:
     task, _ = tools
     folder = str(tmp_path / "repo")

@@ -13,6 +13,11 @@ const DEFAULT_ROOT = `${home()}/.local/share/ooodnakov/herdr`;
 const REMOTE_ROOT = 'if [ -r "$HOME/.config/ooodnakov/herdr-data" ]; then cat "$HOME/.config/ooodnakov/herdr-data"; else printf "%s" "${XDG_DATA_HOME:-$HOME/.local/share}/ooodnakov/herdr"; fi';
 const ROOTS = new Map();
 const PROBES = new Map();
+// The folder→slug index changes only when a new folder starts a list, so one
+// read serves every poll: concurrent readers share the in-flight text and a
+// resolved one is reused for four seconds.
+const INDEXES = new Map();
+const INDEX_TTL = 4000;
 const norm = (path) => String(path).replace(/\\/g, "/").replace(/\/+$/, "");
 const pointed = (text) => norm(String(text ?? "").trim());
 const textOf = (data) => `${JSON.stringify(data, null, 2)}\n`;
@@ -44,6 +49,27 @@ async function rootFor(on) {
     ROOTS.set(on, probe?.code === 0 ? pointed(probe.stdout) || null : null);
   }
   return ROOTS.get(on);
+}
+
+// One index.json read per cache window, shared by concurrent readers; a failed
+// read is not cached, so the next poll retries it.
+function indexText(root, on) {
+  const key = `${on ?? ""}|${root}`;
+  const cached = INDEXES.get(key);
+  if (cached && Date.now() - cached.at < INDEX_TTL) return cached.promise;
+  const entry = { at: Date.now(), promise: null };
+  entry.promise = readTextFile(`${root}/index.json`, { on }).then(
+    (text) => {
+      entry.at = Date.now();
+      return text;
+    },
+    (error) => {
+      if (INDEXES.get(key) === entry) INDEXES.delete(key);
+      throw error;
+    },
+  );
+  INDEXES.set(key, entry);
+  return entry.promise;
 }
 
 function here() {
@@ -95,6 +121,11 @@ export default class Artifacts extends View {
     this.token = null;
     this.watch = null;
     this.timer = null;
+    // One read at a time: a poll never stacks another remote exec on a read still running.
+    this.reading = false;
+    // The raw list text last read, so an idle remote poll can tell nothing changed.
+    this.listText = null;
+    this.pollDelay = 5000;
     this.confirm = null;
     this.copied = null;
     if (checking()) return;
@@ -139,9 +170,28 @@ export default class Artifacts extends View {
     this.timer = null;
   }
 
+  // A remote read wakes another machine, so a quiet list polls slower: the
+  // delay doubles while the list text does not change, up to 30s, and snaps
+  // back to 5s on any change. `after` is re-armed only once a read settles,
+  // so ticks never overlap.
   poll(cx) {
     if (this.timer) return;
-    this.timer = cx.timer.every(5000, (cx) => this.reload(cx));
+    this.pollDelay = 5000;
+    this.arm(cx);
+  }
+
+  arm(cx) {
+    const token = this.token;
+    this.timer = cx.timer.after(this.pollDelay, (cx) => {
+      this.timer = null;
+      if (this.token !== token) return;
+      const before = this.listText;
+      this.reload(cx, (cx) => {
+        if (this.token !== token) return;
+        this.pollDelay = this.listText === before ? Math.min(this.pollDelay * 2, 30000) : 5000;
+        this.arm(cx);
+      });
+    });
   }
 
   ensure(cx) {
@@ -155,6 +205,7 @@ export default class Artifacts extends View {
     this.root = null;
     this.on = at.on ?? null;
     this.data = null;
+    this.listText = null;
     this.selected = null;
     this.content = null;
     this.error = null;
@@ -189,34 +240,47 @@ export default class Artifacts extends View {
     });
   }
 
-  reload(cx) {
+  // `done` runs once the read settles, so the remote poll re-arms only then.
+  reload(cx, done) {
     if (!this.folder) {
       this.focus = null;
       cx.notify();
+      done?.(cx);
+      return;
+    }
+    // A read still running will refresh the panel; starting another would only
+    // stack remote execs on top of it.
+    if (this.reading) {
+      done?.(cx);
       return;
     }
     cx.spawn(async (cx) => {
       await this.read(this.focus, cx);
       cx.notify();
+      done?.(cx);
     });
   }
 
   async read(key, cx) {
     // Without the command or its store the list would only look empty, so the panel says why.
     if (this.missing) return;
+    this.reading = true;
     try {
       const on = this.on;
-      const index = JSON.parse((await readTextFile(`${this.root}/index.json`, { on })) || "{}");
+      const index = JSON.parse((await indexText(this.root, on)) || "{}");
       const rawSlug = index?.folders?.[this.folder];
       const slug = rawSlug ? safeSlug(rawSlug) : null;
       if (rawSlug && !slug) throw new Error(`Unsafe artifact slug: ${rawSlug}`);
       const text = slug ? await readTextFile(`${this.root}/artifacts/${slug}.json`, { on }) : null;
       if (this.focus !== key) return;
       this.slug = slug ?? null;
+      this.listText = text ?? null;
       this.data = text ? JSON.parse(text) : { artifacts: [] };
       this.error = null;
     } catch (error) {
       if (this.focus === key) this.error = String(error);
+    } finally {
+      this.reading = false;
     }
   }
 
