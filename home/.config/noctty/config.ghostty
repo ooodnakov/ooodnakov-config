@@ -133,7 +133,7 @@ working-directory = home
 
 # WezTerm launch_menu (profile ids must not collide with noctty's reserved
 # names such as pwsh, cmd, wsl, git-bash, user, ssh).
-profile-command = msys2: C:\msys64\msys2_shell.cmd -defterm -here -no-start -ucrt64 -shell zsh
+profile-command = msys2: C:\msys64\msys2_shell.cmd -defterm -here -no-start -ucrt64 -use-full-path -shell zsh
 profile-name = msys2: MSYS2 UCRT64 Zsh
 
 profile-command = pscore: pwsh.exe -NoLogo

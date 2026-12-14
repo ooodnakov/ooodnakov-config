@@ -104,6 +104,15 @@ plugins=(
   s3cmd
 )
 
+# On Windows (MSYS2/Git Bash zsh reports OSTYPE=cygwin) every external
+# spawn during plugin init costs 15-65ms of msys fork/exec: forgit's
+# awk/grep loops and you-should-use measured ~0.6s combined in xtrace.
+# Skip both there; all other platforms keep them.
+if [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then
+  plugins=("${plugins[@]:#forgit}")
+  plugins=("${plugins[@]:#you-should-use}")
+fi
+
 # A sparse/minimal install may intentionally contain only Oh My Zsh. Keep its
 # built-in plugins and load custom plugins only when their checkout is present.
 available_plugins=()
@@ -274,17 +283,30 @@ if [[ -z "${OMZ_YAZI:-}" ]]; then
   fi
 
   # Worktrunk needs a shell function so switching worktrees changes directory.
-  if (( $+commands[wt] )); then
-    _oooconf_zsh_init_file="$_oooconf_zsh_init_dir/wt.zsh"
-    if [[ ! -s "$_oooconf_zsh_init_file" || "$commands[wt]" -nt "$_oooconf_zsh_init_file" ]]; then
-      { wt config shell init zsh >| "$_oooconf_zsh_init_file" } 2>/dev/null
+  # On Windows, bare `wt` is the Windows Terminal alias stub: it opens a
+  # terminal window failing with 0x80070002 on `config shell init zsh`.
+  # Resolve `git-wt` there instead (same as the PowerShell profile) and
+  # skip the integration entirely when the tool is missing.
+  _oooconf_worktrunk_cmd=""
+  if [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then
+    if (( $+commands[git-wt] )); then
+      _oooconf_worktrunk_cmd="git-wt"
+    fi
+  elif (( $+commands[wt] )); then
+    _oooconf_worktrunk_cmd="wt"
+  fi
+  if [[ -n "$_oooconf_worktrunk_cmd" ]]; then
+    _oooconf_zsh_init_file="$_oooconf_zsh_init_dir/${_oooconf_worktrunk_cmd}.zsh"
+    if [[ ! -s "$_oooconf_zsh_init_file" || "${commands[$_oooconf_worktrunk_cmd]}" -nt "$_oooconf_zsh_init_file" ]]; then
+      { "$_oooconf_worktrunk_cmd" config shell init zsh >| "$_oooconf_zsh_init_file" } 2>/dev/null
     fi
     if [[ -s "$_oooconf_zsh_init_file" ]]; then
       source "$_oooconf_zsh_init_file"
     else
-      eval "$(wt config shell init zsh)"
+      eval "$(${_oooconf_worktrunk_cmd} config shell init zsh)"
     fi
   fi
+  unset _oooconf_worktrunk_cmd
   unset _oooconf_zsh_init_dir _oooconf_zsh_init_file
 
   # direnv supress stdout during startup in path with .envrc

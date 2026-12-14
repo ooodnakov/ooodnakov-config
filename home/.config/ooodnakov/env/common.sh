@@ -58,10 +58,22 @@ path_prepend "$PNPM_HOME/bin"
 export GOPATH="${GOPATH:-$HOME/go}"
 path_prepend "$GOPATH/bin"
 
-# fnm (Fast Node Manager)
+# fnm (Fast Node Manager). `fnm env` spawns the binary (~70ms under
+# MSYS2/Git Bash) and its output only changes when fnm is upgraded, so
+# cache it like the zoxide/worktrunk init scripts in .zshrc.
 if command -v fnm >/dev/null 2>&1; then
   export FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"
-  eval "$(fnm env --shell bash --use-on-cd 2>/dev/null || fnm env --shell bash)"
+  _oooconf_fnm_cache="${XDG_CACHE_HOME:-$HOME/.cache}/ooodnakov-config/fnm-env.sh"
+  mkdir -p "${_oooconf_fnm_cache%/*}" 2>/dev/null
+  if [ ! -s "$_oooconf_fnm_cache" ] || [ "$(command -v fnm)" -nt "$_oooconf_fnm_cache" ]; then
+    (fnm env --shell bash --use-on-cd 2>/dev/null || fnm env --shell bash) > "$_oooconf_fnm_cache" 2>/dev/null
+  fi
+  if [ -s "$_oooconf_fnm_cache" ]; then
+    . "$_oooconf_fnm_cache"
+  else
+    eval "$(fnm env --shell bash --use-on-cd 2>/dev/null || fnm env --shell bash)"
+  fi
+  unset _oooconf_fnm_cache
 fi
 
 if ! command -v o >/dev/null 2>&1 && command -v oooconf >/dev/null 2>&1; then
