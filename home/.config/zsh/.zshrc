@@ -248,8 +248,23 @@ fi
 
 # Skip directory/env-mutating hooks when running inside omz.yazi's prompt worker.
 if [[ -z "${OMZ_YAZI:-}" ]]; then
+  # Generated init scripts are deterministic for a given binary version, so
+  # cache them and regenerate only when the tool binary is newer than the
+  # cache file (same mtime-invalidation pattern as the PowerShell profile).
+  # Any cache write/source failure falls back to the direct eval.
+  _oooconf_zsh_init_dir="${OOODNAKOV_CACHE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/ooodnakov-config}/zsh-init"
+  command mkdir -p "$_oooconf_zsh_init_dir" 2>/dev/null || true
+
   if (( $+commands[zoxide] )); then
-    eval "$(zoxide init zsh --cmd z)"
+    _oooconf_zsh_init_file="$_oooconf_zsh_init_dir/zoxide.zsh"
+    if [[ ! -s "$_oooconf_zsh_init_file" || "$commands[zoxide]" -nt "$_oooconf_zsh_init_file" ]]; then
+      { zoxide init zsh --cmd z >| "$_oooconf_zsh_init_file" } 2>/dev/null
+    fi
+    if [[ -s "$_oooconf_zsh_init_file" ]]; then
+      source "$_oooconf_zsh_init_file"
+    else
+      eval "$(zoxide init zsh --cmd z)"
+    fi
     # `z <ssh-host>` connects over SSH for Host aliases from SSH config; see
     # _oooconf_z_wrap_zoxide in .zshrc.d/10-shell.zsh. Must run after zoxide init
     # so it replaces zoxide's own z function.
@@ -260,8 +275,17 @@ if [[ -z "${OMZ_YAZI:-}" ]]; then
 
   # Worktrunk needs a shell function so switching worktrees changes directory.
   if (( $+commands[wt] )); then
-    eval "$(wt config shell init zsh)"
+    _oooconf_zsh_init_file="$_oooconf_zsh_init_dir/wt.zsh"
+    if [[ ! -s "$_oooconf_zsh_init_file" || "$commands[wt]" -nt "$_oooconf_zsh_init_file" ]]; then
+      { wt config shell init zsh >| "$_oooconf_zsh_init_file" } 2>/dev/null
+    fi
+    if [[ -s "$_oooconf_zsh_init_file" ]]; then
+      source "$_oooconf_zsh_init_file"
+    else
+      eval "$(wt config shell init zsh)"
+    fi
   fi
+  unset _oooconf_zsh_init_dir _oooconf_zsh_init_file
 
   # direnv supress stdout during startup in path with .envrc
   if (( $+commands[direnv] )); then
