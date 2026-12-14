@@ -12,12 +12,12 @@
 - Start with local evidence, existing code and project docs. Verify unfamiliar, changing or consequential details against version-appropriate primary sources. Use Context7 selectively. Cite sources when useful or requested and distinguish findings from assumptions.
 - Keep searches and output focused. Check results and exit codes. Reuse installed tools and keep shared scripts portable.
 - Find files with `fd` or `rg --files`, search with `rg -n -C 3 -- 'pattern' path` and read ranges with `bat -p --paging=never -r 20:60 -- file`. Prefer `jq` for JSON, `yq` for YAML and `sd` for targeted replacements when installed.
-- Check availability once when unsure. Use `command -v rg` in POSIX shells or `Get-Command rg,bat,cat.exe -CommandType Application -ErrorAction SilentlyContinue` in pwsh on Windows.
+- Before recommending an installation, check the current shell with `command -v tool` (POSIX) or `Get-Command tool -All -ErrorAction SilentlyContinue` (PowerShell). A PATH miss does not prove a tool is uninstalled.
+- Use `delta` for interactive diff review when available. For captured output prefer `git --no-pager diff --no-color`. Use `hyperfine` for repeatable, side-effect-free benchmarks; compare equivalent inputs and cache conditions.
 
 ### PowerShell on Windows
 
-- Prefer coreutils for text. Use `cat -- "small file.txt"` when it resolves to an application, `head.exe -n 40 -- file` for previews and `tail.exe -n 80 -- file` for logs.
-- Non-interactive commands skip PSReadLine rewrites. Check `Get-Command cat -All` for conflicts. Use `cat.exe` or `ls.exe` when aliases shadow native tools.
+- Call coreutils without `.exe` when unambiguous: `head -n 40 -- file`, `tail -n 80 -- file`, `cut`, `wc`, `uniq`. Non-interactive shells skip PSReadLine rewrites. Check `Get-Command cat -All` for conflicts; use `cat.exe`, `ls.exe` or `sort.exe` when an alias shadows the intended application.
 - Use `Get-Content -LiteralPath $path -Raw` for a single string or as a fallback. Keep object pipelines and filesystem changes in native PowerShell.
 
 ## Change and verify

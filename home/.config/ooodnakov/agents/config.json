@@ -44,7 +44,8 @@
       "name": "Codex Global Instructions",
       "agents": ["codex"],
       "format": "markdown",
-      "default_paths": ["~/.codex/AGENTS.md"]
+      "default_paths": ["~/.codex/AGENTS.md"],
+      "extra_text_file": "home/.config/ooodnakov/agents/extras/codex.md"
     },
     {
       "name": "Claude Code",
