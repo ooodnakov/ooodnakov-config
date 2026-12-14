@@ -527,6 +527,8 @@ function Clear-OoodnakovManagedVenv {
 
     $global:__managed_venv = $null
     $global:__last_venv_was_uv = $false
+    # Drop the per-cwd project scan result so the next prompt rescans from disk.
+    $global:__venv_scan_cache = $null
 }
 
 function Update-Venv {
@@ -542,30 +544,94 @@ function Update-Venv {
         return
     }
 
-    if ($global:__managed_venv -and $env:VIRTUAL_ENV -eq $global:__managed_venv -and -not (Test-Path -LiteralPath $global:__managed_venv)) {
+    if ($global:__managed_venv -and $env:VIRTUAL_ENV -eq $global:__managed_venv -and -not [System.IO.Directory]::Exists($global:__managed_venv)) {
         Clear-OoodnakovManagedVenv
     }
 
-    $current = Get-Item .
-    $projectRoot = $null
-    $ignoreFound = $false
+    # Use PowerShell's location rather than the process working directory: Set-Location
+    # and Push-Location do not reliably sync the process cwd, which previously made the
+    # walk and the scan cache disagree with where the user actually is.
+    $cwd = (Get-Location).Path
 
-    # 2. Recursive Search with .auto-uv-env-ignore support
-    while ($current) {
-        if (Test-Path (Join-Path $current.FullName ".auto-uv-env-ignore")) {
-            $ignoreFound = $true
-            break
+    # The walk below is cached as a snapshot of the whole chain the walk visits:
+    # every directory from cwd up to and including the one that stopped it (a
+    # directory holding a marker, or the filesystem root when nothing was found).
+    # A hit is only taken when every marker in that cached chain still matches the
+    # filesystem, checked with File.Exists alone so validation never builds
+    # DirectoryInfo objects; a mismatch (marker created or removed anywhere in the
+    # chain) replaces the cache with a fresh walk. Markers above the stop directory
+    # cannot change the result because the walk stops before reaching them, so
+    # they are deliberately not part of the comparison. The prompt wrapper calls
+    # Update-Venv right after the cd wrapper does, so an unchanged chain means the
+    # second call skips the walk entirely.
+    $scanCache = $global:__venv_scan_cache
+    $chain = $null
+    if ($scanCache -and $scanCache.Cwd -eq $cwd) {
+        $cachedChain = $scanCache.Chain
+        $probe = $cwd
+        $valid = $true
+        foreach ($entry in $cachedChain) {
+            if (-not $probe -or $probe -ne $entry.Dir) {
+                $valid = $false
+                break
+            }
+            $probeHasIgnore = [System.IO.File]::Exists([System.IO.Path]::Combine($probe, ".auto-uv-env-ignore"))
+            $probeHasPyproject = [System.IO.File]::Exists([System.IO.Path]::Combine($probe, "pyproject.toml"))
+            if ($probeHasIgnore -ne $entry.HasIgnore -or $probeHasPyproject -ne $entry.HasPyproject) {
+                $valid = $false
+                break
+            }
+            $probe = [System.IO.Path]::GetDirectoryName($probe)
         }
-        if (Test-Path (Join-Path $current.FullName "pyproject.toml")) {
-            $projectRoot = $current.FullName
-            break
+        # A chain shorter than the walk's real one can only happen when a marker
+        # inside it flips, which the per-entry comparison above already catches.
+        if ($valid) {
+            $chain = $cachedChain
         }
-        $current = $current.Parent
+    }
+
+    if ($chain) {
+        $projectRoot = $scanCache.ProjectRoot
+        $ignoreFound = $scanCache.IgnoreFound
+    } else {
+        $projectRoot = $null
+        $ignoreFound = $false
+        $chain = [System.Collections.Generic.List[object]]::new()
+        $current = [System.IO.DirectoryInfo]::new($cwd)
+
+        # 2. Recursive Search with .auto-uv-env-ignore support
+        while ($current) {
+            $hasIgnore = [System.IO.File]::Exists([System.IO.Path]::Combine($current.FullName, ".auto-uv-env-ignore"))
+            $hasPyproject = [System.IO.File]::Exists([System.IO.Path]::Combine($current.FullName, "pyproject.toml"))
+            $chain.Add(@{ Dir = $current.FullName; HasIgnore = $hasIgnore; HasPyproject = $hasPyproject })
+            if ($hasIgnore) {
+                $ignoreFound = $true
+                break
+            }
+            if ($hasPyproject) {
+                $projectRoot = $current.FullName
+                break
+            }
+            $current = $current.Parent
+        }
+
+        $global:__venv_scan_cache = @{
+            Cwd         = $cwd
+            ProjectRoot = $projectRoot
+            IgnoreFound = $ignoreFound
+            Chain       = $chain
+        }
     }
 
     if ($projectRoot -and -not $ignoreFound) {
-        $venvPath = Join-Path $projectRoot ".venv"
-        $venvFullName = if (Test-Path -LiteralPath $venvPath) { (Get-Item -LiteralPath $venvPath -Force).FullName } else { $null }
+        $venvPath = [System.IO.Path]::Combine($projectRoot, ".venv")
+        $venvFullName = if ([System.IO.Directory]::Exists($venvPath)) {
+            [System.IO.DirectoryInfo]::new($venvPath).FullName
+        } elseif ([System.IO.File]::Exists($venvPath)) {
+            [System.IO.FileInfo]::new($venvPath).FullName
+        } else {
+            $null
+        }
 
         if ($global:__managed_venv -and $env:VIRTUAL_ENV -eq $global:__managed_venv -and (-not $venvFullName -or $global:__managed_venv -ne $venvFullName)) {
             Clear-OoodnakovManagedVenv
@@ -584,7 +650,7 @@ function Update-Venv {
                     Write-Host "$hammer No .venv found. Creating one with uv..." -ForegroundColor Gray
                 }
                 & uv venv --quiet
-                $venvFullName = (Get-Item -LiteralPath $venvPath -Force).FullName
+                $venvFullName = [System.IO.DirectoryInfo]::new($venvPath).FullName
             } else {
                 return
             }
@@ -599,7 +665,7 @@ function Update-Venv {
             # Robust version detection
             $version = "Unknown"
             $cfg = Join-Path $venvFullName "pyvenv.cfg"
-            if (Test-Path $cfg) {
+            if ([System.IO.File]::Exists($cfg)) {
                 $cfgContent = Get-Content $cfg -ErrorAction SilentlyContinue
                 $vLine = $cfgContent | Where-Object { $_ -match "^version(_info)?\s*=" } | Select-Object -First 1
                 if ($vLine -and ($vLine -match "=\s*([\d\.]+)")) { $version = $matches[1] }
