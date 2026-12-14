@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -65,8 +66,61 @@ class Check:
 
 
 _WINDOWS_DRIVE_MOUNT = re.compile(r"^/mnt/[A-Za-z]/")
+_WIN_DEFAULT_PATHEXT = getattr(shutil, "_WIN_DEFAULT_PATHEXT", ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC")
 
 
+class _PathIndex:
+    """Single-pass PATH index that keeps shutil.which resolution semantics.
+
+    Each PATH directory is scanned once, so a diagnostics run resolves many
+    binaries without walking the whole PATH for every one of them.
+    """
+
+    __slots__ = ("_entries", "_resolved")
+
+    def __init__(self) -> None:
+        raw = os.environ.get("PATH")
+        if raw is None:
+            try:
+                raw = os.confstr("CS_PATH")
+            except (AttributeError, ValueError):
+                raw = os.defpath
+        entries = raw.split(os.pathsep) if raw else []
+        if entries and sys.platform == "win32" and not os.environ.get("NODEFAULTCURRENTDIRECTORYINEXEPATH"):
+            entries.insert(0, os.curdir)
+        scanned: list[tuple[str, frozenset[str]]] = []
+        for entry in entries:
+            try:
+                with os.scandir(entry or os.curdir) as iterator:
+                    names = frozenset(item.name.casefold() for item in iterator)
+            except OSError:
+                names = frozenset()
+            scanned.append((entry, names))
+        self._entries = tuple(scanned)
+        self._resolved: dict[str, str | None] = {}
+
+    def which(self, binary: str) -> str | None:
+        if binary not in self._resolved:
+            self._resolved[binary] = self._resolve(binary)
+        return self._resolved[binary]
+
+    def _resolve(self, binary: str) -> str | None:
+        if os.sep in binary or (os.altsep and os.altsep in binary):
+            return shutil.which(binary)
+        wanted = {binary.casefold()}
+        if sys.platform == "win32":
+            pathext = os.environ.get("PATHEXT") or _WIN_DEFAULT_PATHEXT
+            for extension in pathext.split(os.pathsep):
+                if extension:
+                    wanted.add((binary + extension.rstrip(".")).casefold())
+        candidates = [entry for entry, names in self._entries if names & wanted]
+        if not candidates:
+            return None
+        search_path = os.pathsep.join(candidates) or os.pathsep
+        return shutil.which(binary, path=search_path)
+
+
+@functools.lru_cache(maxsize=1)
 def _is_wsl() -> bool:
     """Detect WSL, where Windows host binaries leak onto PATH."""
     if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
@@ -79,7 +133,11 @@ def _is_wsl() -> bool:
     return "microsoft" in version or "wsl" in version
 
 
-def _windows_host_binary(dependency: dict[str, object]) -> str | None:
+def _resolve_binary(binary: str, index: _PathIndex | None) -> str | None:
+    return shutil.which(binary) if index is None else index.which(binary)
+
+
+def _windows_host_binary(dependency: dict[str, object], index: _PathIndex | None = None) -> str | None:
     """Return the resolved path when a tool only exists as a Windows host binary.
 
     Inside WSL, host executables appear on PATH as /mnt/<drive>/... paths. They
@@ -90,17 +148,17 @@ def _windows_host_binary(dependency: dict[str, object]) -> str | None:
     binary = dependency.get("bin") or dependency.get("key")
     if not isinstance(binary, str):
         return None
-    resolved = shutil.which(binary)
+    resolved = _resolve_binary(binary, index)
     if resolved and _WINDOWS_DRIVE_MOUNT.match(resolved):
         return resolved
     return None
 
 
-def _dependency_available(dependency: dict[str, object]) -> bool:
+def _dependency_available(dependency: dict[str, object], index: _PathIndex | None = None) -> bool:
     binary = dependency.get("bin") or dependency.get("key")
-    if not isinstance(binary, str) or shutil.which(binary) is None:
+    if not isinstance(binary, str) or _resolve_binary(binary, index) is None:
         return False
-    return _windows_host_binary(dependency) is None
+    return _windows_host_binary(dependency, index) is None
 
 
 def _generated_drift(repo_root: Path) -> bool:
@@ -114,6 +172,7 @@ def diagnostics(repo_root: Path, platform: str, profile_name: str | None, mode: 
     """Return a stable, secret-free diagnostic document."""
     repo_root = repo_root.resolve()
     profile = resolve_profile(repo_root, platform, profile_name)
+    index = _PathIndex()
     checks: list[Check] = []
     checks.append(
         Check(
@@ -140,7 +199,7 @@ def diagnostics(repo_root: Path, platform: str, profile_name: str | None, mode: 
     )
     records = {str(item["key"]): item for item in normalized_deps(platform)}
     dependencies = profile.dependencies if profile else tuple(records)
-    available = sum(_dependency_available(records[key]) for key in dependencies if key in records)
+    available = sum(_dependency_available(records[key], index) for key in dependencies if key in records)
     checks.append(
         Check(
             "dependencies.available",
@@ -155,7 +214,7 @@ def diagnostics(repo_root: Path, platform: str, profile_name: str | None, mode: 
         record = records.get(key)
         if record is None:
             continue
-        resolved = _windows_host_binary(record)
+        resolved = _windows_host_binary(record, index)
         if resolved:
             host_binaries.append(f"{key} -> {resolved}")
     if host_binaries:
@@ -178,7 +237,7 @@ def diagnostics(repo_root: Path, platform: str, profile_name: str | None, mode: 
         toolset = load_deps()["linux"]
         for requirement, status, severity in (("required", "error", "error"), ("suggested", "warning", "warning")):
             keys = [key for key in toolset.get(requirement, []) if key in records]
-            missing = [key for key in keys if not _dependency_available(records[key])]
+            missing = [key for key in keys if not _dependency_available(records[key], index)]
             if missing:
                 remediation = f"Run oooconf deps {' '.join(missing)} to install them."
                 if "docker" in missing:

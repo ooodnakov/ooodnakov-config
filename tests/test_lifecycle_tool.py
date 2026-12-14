@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -151,3 +154,36 @@ def test_snapshot_apply_plans_then_uses_transaction_executor(
     local = isolated_state / "config/ooodnakov/local"
     assert "OOOCONF_THEME=nord" in (local / "env.zsh").read_text(encoding="utf-8")
     assert SENTINEL not in (local / "env.zsh").read_text(encoding="utf-8")
+
+
+def test_path_index_matches_shutil_which(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original_path = os.environ.get("PATH", "")
+    names: set[str] = set()
+    for dependency in lifecycle_tool.normalized_deps(lifecycle_tool.get_platform()):
+        name = dependency.get("bin") or dependency.get("key")
+        if isinstance(name, str) and name:
+            names.add(name)
+    names.add("definitely-missing-oooconf-binary")
+    names.add("oooconf-index-edge")
+    names.add(Path(sys.executable).name)
+    names.add(sys.executable)
+
+    index = lifecycle_tool._PathIndex()
+    for name in names:
+        assert index.which(name) == shutil.which(name), name
+
+    edge = tmp_path / "oooconf-index-edge"
+    edge.write_text("", encoding="utf-8")
+    edge.chmod(0o755)
+    if os.name == "nt":
+        (tmp_path / "oooconf-index-edge.exe").write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep)
+    empty_entry = lifecycle_tool._PathIndex()
+    assert empty_entry.which("oooconf-index-edge") == shutil.which("oooconf-index-edge")
+
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "missing-dir"), original_path]))
+    unreadable = lifecycle_tool._PathIndex()
+    for name in names:
+        assert unreadable.which(name) == shutil.which(name), name
+    assert unreadable.which("definitely-missing-oooconf-binary") is None
