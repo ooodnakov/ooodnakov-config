@@ -16,10 +16,6 @@
         "emusks": {
             "command": "emusks-mcp-run",
             "args": []
-        },
-        "fff": {
-            "command": "C:\\Users\\coolk\\AppData\\Local\\fff-mcp\\bin\\fff-mcp.exe",
-            "args": []
         }
     },
     "disabledServers": [

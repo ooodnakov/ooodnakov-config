@@ -40,6 +40,3 @@
 - **Control output deliberately.**
   Return evidence needed for the next decision, not entire intermediate
   structures. Preserve relevant errors and diagnostics.
-
-- **Use fff MCP tools for file search.**
-  Use the fff MCP tools for all file search operations instead of default tools.
