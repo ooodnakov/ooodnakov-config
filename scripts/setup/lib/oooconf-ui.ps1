@@ -61,6 +61,7 @@ function Get-UiCommandIcon {
             "upgrade" { return [char]::ConvertFromUtf32(0xF06B0) }
             "wm" { return [char]::ConvertFromUtf32(0xF030F) }
             "minimal" { return [char]::ConvertFromUtf32(0xF060D) }
+            "tui" { return [char]::ConvertFromUtf32(0xF03BB) }
             default { return [char]::ConvertFromUtf32(0xF060D) }
         }
     }
@@ -88,6 +89,7 @@ function Get-UiCommandIcon {
         "upgrade" { return "[up]" }
         "wm" { return "[wm]" }
         "minimal" { return "[min]" }
+        "tui" { return "[tui]" }
         default { return "[cmd]" }
     }
 }

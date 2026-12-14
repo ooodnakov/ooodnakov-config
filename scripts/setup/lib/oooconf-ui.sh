@@ -128,6 +128,7 @@ ui_cmd_icon() {
       upgrade) printf '\U000F06B0' ;;
       wm) printf '\U000F030F' ;;
       minimal) printf '\U000F060D' ;;
+      tui) printf '\U000F03BB' ;;
       *) printf '\U000F060D' ;;
     esac
   else
@@ -155,6 +156,7 @@ ui_cmd_icon() {
       upgrade) printf '[up]' ;;
       wm) printf '[wm]' ;;
       minimal) printf '[min]' ;;
+      tui) printf '[tui]' ;;
       *) printf '[cmd]' ;;
     esac
   fi

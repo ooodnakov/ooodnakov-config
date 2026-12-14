@@ -94,6 +94,7 @@ def _curses_select(
     try:
         selected: set[int] = set()
         cursor = 0
+        offset = 0
         height = min(curses.LINES - 2, len(items) + 6)
         width = max(min(curses.COLS - 4, max(len(t) for t in items) + 10), len(instructions) + 2)
 
@@ -108,17 +109,22 @@ def _curses_select(
             win.border()
 
             # Title
-            win.addstr(0, 2, f" {title} ", curses.A_REVERSE)
+            win.addstr(0, 2, f" {title} ", curses.A_REVERSE | curses.A_BOLD)
 
-            # Items
-            for i, item in enumerate(items):
-                y = i + 2
-                if y >= height - 1:
-                    break
+            # Items (scrolling viewport keeps long lists fully reachable)
+            visible = max(1, height - 4)
+            if cursor < offset:
+                offset = cursor
+            elif cursor >= offset + visible:
+                offset = cursor - visible + 1
+            for slot, i in enumerate(range(offset, min(len(items), offset + visible))):
+                y = slot + 2
                 prefix = "[x]" if i in selected else "[ ]"
-                attr = curses.A_REVERSE if cursor == i else curses.A_NORMAL
+                marker = "▸" if cursor == i else " "
+                attr = curses.A_REVERSE | curses.A_BOLD if cursor == i else curses.A_NORMAL
+                text = f"{marker}{prefix} {items[i]}"
                 with contextlib.suppress(curses.error):
-                    win.addstr(y, 2, f"{prefix} {item}", attr)
+                    win.addstr(y, 2, text[: max(0, width - 4)], attr)
 
             # Instructions
             instr_y = height - 2
@@ -188,13 +194,12 @@ def _curses_confirm(prompt: str, default: bool) -> bool | None:
         while choice == -1:
             win.clear()
             win.border()
-            win.addstr(0, 2, " Confirm ", curses.A_REVERSE)
+            win.addstr(0, 2, " Confirm ", curses.A_REVERSE | curses.A_BOLD)
             win.addstr(2, 4, prompt[: width - 8])
-            btn_yes = "[ Yes ]" if default else "[ *Yes *]"
-            btn_no = "[  No  ]" if not default else "[  *No* ]"
-            win.addstr(4, width // 2 - 10, btn_yes)
-            win.addstr(4, width // 2 + 2, btn_no)
-            win.refresh()
+            yes_attr = curses.A_REVERSE | curses.A_BOLD if default else curses.A_NORMAL
+            no_attr = curses.A_NORMAL if default else curses.A_REVERSE | curses.A_BOLD
+            win.addstr(4, width // 2 - 10, "[ Yes ]", yes_attr)
+            win.addstr(4, width // 2 + 2, "[  No  ]", no_attr)
 
             try:
                 key = _read_key(win)

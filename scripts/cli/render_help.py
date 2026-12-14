@@ -27,7 +27,7 @@ MAIN_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "doctor",
         "Inspect & Validate",
-        ("doctor", "status", "snapshot", "plan", "apply", "rollback", "dry-run", "version"),
+        ("doctor", "status", "snapshot", "plan", "apply", "rollback", "dry-run", "version", "tui"),
     ),
     ("lock", "Manage State", ("delete", "remove", "lock", "update-pins", "completions", "link")),
     ("shell", "Shell / Secrets / Agents", ("shell", "color", "delta", "secrets", "env", "agents", "fleet", "wm")),
@@ -740,6 +740,21 @@ Usage: oooconf version
 Print the CLI version (git describe or commit SHA) and resolved repo root.
 Examples:
   oooconf version                      # show version and repo path""",
+        "tui": """\
+Usage: oooconf tui [--list]
+
+Open a full-screen terminal dashboard listing every oooconf command.
+Filter with /, preview help on the right, and run the selected command:
+read-only commands (doctor, status, plan, dry-run, version) stream their
+output into the pane; mutating or prompting commands ask first, then run
+in your terminal. Theme follows OOOCONF_THEME; OOOCONF_ASCII=1 drops icons.
+Without a tty this prints a hint and exits non-zero; --list prints plain
+tab-separated rows (group, command, description) for scripts.
+Keys: ↑↓/j/k move · / filter · Tab preview pane · Enter run · e terminal
+      ? help overlay · q quit · Ctrl-C stop a captured run
+Examples:
+  oooconf tui                        # interactive dashboard
+  oooconf tui --list                 # plain command list for scripts""",
         "wm": """\
 Usage: oooconf wm status
        oooconf wm set [komorebi|glazewm|aerospace|omniwm]

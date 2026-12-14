@@ -106,6 +106,7 @@ def _make_fake_curses(keys: list[int]):
         KEY_RIGHT=261,
         A_REVERSE=1,
         A_NORMAL=0,
+        A_BOLD=4,
         A_DIM=2,
         initscr=MagicMock(return_value=stdscr),
         noecho=MagicMock(),

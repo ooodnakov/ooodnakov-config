@@ -55,6 +55,7 @@ COMMAND_ICONS_ASCII = {
     "minimal": "[min]",
     "wm": "[wm]",
     "komorebi": "[kom]",
+    "tui": "[tui]",
 }
 
 COMMAND_ICONS_NERD = {
@@ -81,6 +82,7 @@ COMMAND_ICONS_NERD = {
     "minimal": "\U000f060d",
     "wm": "\U000f030f",
     "komorebi": "\U000f0319",
+    "tui": "\U000f03bb",
 }
 
 ANSI_RESET = "\033[0m"

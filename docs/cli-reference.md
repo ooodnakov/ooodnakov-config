@@ -100,6 +100,7 @@ Operational examples remain hand-authored in `README.md` and the platform-native
 | `oooconf color` | set a unified oooconf CLI color theme and mode | linux, macos, windows | `oooconf.color` | — |
 | `oooconf help` | show help | linux, macos, windows | `oooconf.help` | — |
 | `oooconf version` | show version information | linux, macos, windows | `oooconf.version` | — |
+| `oooconf tui` | open the interactive terminal dashboard for all commands | linux, macos, windows | `oooconf.tui` | `--list`, `-h`, `--help` |
 | `oooconf check` | alias for doctor | linux, macos, windows | `oooconf.check` | — |
 | `oooconf preview` | alias for dry-run | linux, macos, windows | `oooconf.preview` | — |
 | `oooconf upgrade` | alias for update | linux, macos, windows | `oooconf.upgrade` | — |

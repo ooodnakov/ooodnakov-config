@@ -31,6 +31,7 @@ function Get-OooconfCompletions {
         'color',
         'delta',
         'version',
+        'tui',
         'check',
         'preview',
         'upgrade',
@@ -667,6 +668,14 @@ function Get-OooconfCompletions {
                 '--format' = @('text', 'json')
                 '--platform' = @('linux', 'macos', 'windows')
                 '--profile' = @('minimal', 'terminal', 'workstation', 'developer')
+            }
+        }
+        'tui' = @{
+            Options = @('--list', '-h', '--help')
+            OptionsWithArgs = @()
+            Values = @()
+            Subcommands = @()
+            OptionValues = @{
             }
         }
         'update' = @{

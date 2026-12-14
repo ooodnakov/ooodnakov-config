@@ -20,6 +20,7 @@ $AgentsToolScript = Join-Path $RepoRoot "scripts/cli/agents_tool.py"
 $FleetSyncScript = Join-Path $RepoRoot "scripts/cli/fleet_sync.py"
 $EnvToolScript = Join-Path $RepoRoot "scripts/cli/env_tool.py"
 $LifecycleToolScript = Join-Path $RepoRoot "scripts/cli/lifecycle_tool.py"
+$TuiAppScript = Join-Path $RepoRoot "scripts/cli/tui_app.py"
 $SyncColorThemeScript = Join-Path $RepoRoot "scripts/lib/sync_color_theme.py"
 $CommandsFile = Join-Path $RepoRoot "scripts/cli/oooconf-commands.txt"
 
@@ -288,6 +289,9 @@ switch ($command) {
     "snapshot" {
         Assert-NoDryRun -CommandName "snapshot"
         Run-Python -ScriptPath $LifecycleToolScript -ScriptArgs (@("--repo-root", $RepoRoot, "snapshot") + $remaining)
+    }
+    "tui" {
+        Run-Python -ScriptPath $TuiAppScript -ScriptArgs (@("--repo-root", $RepoRoot) + $remaining)
     }
     "plan" {
         Run-Python -ScriptPath (Join-Path $RepoRoot "scripts/cli/operation_plan.py") -ScriptArgs (@("--repo-root", $RepoRoot) + $remaining)

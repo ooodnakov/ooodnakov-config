@@ -20,6 +20,7 @@ SYNC_COLOR_THEME="$REPO_ROOT/scripts/lib/sync_color_theme.py"
 OPERATION_PLAN="$REPO_ROOT/scripts/cli/operation_plan.py"
 TRANSACTION_APPLY="$REPO_ROOT/scripts/cli/transaction_apply.py"
 LIFECYCLE_TOOL="$REPO_ROOT/scripts/cli/lifecycle_tool.py"
+TUI_APP="$REPO_ROOT/scripts/cli/tui_app.py"
 COMMANDS_FILE="$REPO_ROOT/scripts/cli/oooconf-commands.txt"
 KNOWN_COMMANDS=()
 KNOWN_SHELL_SUBCOMMANDS=(status prompt prompt-style forgit-aliases typo-handling psfzf-tab psfzf-git auto-uv-env)
@@ -273,6 +274,10 @@ case "$command" in
   snapshot)
     require_no_dry_run snapshot
     OOODNAKOV_REPO_ROOT="$REPO_ROOT" run_python "$LIFECYCLE_TOOL" --repo-root "$REPO_ROOT" snapshot "$@"
+    exit $?
+    ;;
+  tui)
+    OOODNAKOV_REPO_ROOT="$REPO_ROOT" run_python "$TUI_APP" --repo-root "$REPO_ROOT" "$@"
     exit $?
     ;;
   plan)

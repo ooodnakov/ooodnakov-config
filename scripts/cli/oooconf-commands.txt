@@ -23,6 +23,7 @@ shell
 color
 delta
 version
+tui
 check
 preview
 upgrade

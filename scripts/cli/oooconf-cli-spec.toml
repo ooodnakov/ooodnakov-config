@@ -503,6 +503,12 @@ handler_id = "oooconf.version"
 platforms = ["linux", "macos", "windows"]
 description = "show version information"
 
+[commands.tui]
+handler_id = "oooconf.tui"
+platforms = ["linux", "macos", "windows"]
+description = "open the interactive terminal dashboard for all commands"
+options = { "--list" = "print dashboard entries as plain rows and exit", "-h" = "show help", "--help" = "show help" }
+
 [commands.check]
 handler_id = "oooconf.check"
 platforms = ["linux", "macos", "windows"]

@@ -672,6 +672,7 @@ def _fake_curses(window):
         A_REVERSE = real_curses.A_REVERSE
         A_NORMAL = real_curses.A_NORMAL
         A_DIM = real_curses.A_DIM
+        A_BOLD = real_curses.A_BOLD
         KEY_UP = real_curses.KEY_UP
         KEY_DOWN = real_curses.KEY_DOWN
         KEY_LEFT = real_curses.KEY_LEFT
