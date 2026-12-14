@@ -254,4 +254,6 @@ jobs:
 
       - name: Python test suite
         shell: pwsh
-        run: uv run pytest
+        # test_cross_platform_lifecycle.py already ran as its own step above;
+        # do not run it twice.
+        run: uv run pytest --ignore=tests/test_cross_platform_lifecycle.py
