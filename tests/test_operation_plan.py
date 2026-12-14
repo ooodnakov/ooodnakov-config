@@ -234,6 +234,31 @@ def test_dry_run_command_is_a_plan_alias(tmp_path: Path) -> None:
     assert json.loads(plan.stdout) == json.loads(dry_run.stdout)
 
 
+def test_emit_managed_links_rejects_missing_manifest(tmp_path: Path) -> None:
+    result = _run_plan(tmp_path / "home", "--platform", "linux", "--emit-managed-links")
+    assert result.returncode == 0
+
+    missing_root = tmp_path / "missing-repo"
+    invalid = subprocess.run(
+        [
+            sys.executable,
+            "scripts/cli/operation_plan.py",
+            "--repo-root",
+            str(missing_root),
+            "--platform",
+            "linux",
+            "--emit-managed-links",
+        ],
+        cwd=REPO_ROOT,
+        env=_plan_env(tmp_path / "home"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert invalid.returncode == 2
+    assert "does not contain scripts/links.toml" in invalid.stderr
+
+
 def test_setup_implementations_consume_the_shared_link_plan() -> None:
     unix_sources = "\n".join(
         (REPO_ROOT / path).read_text(encoding="utf-8")

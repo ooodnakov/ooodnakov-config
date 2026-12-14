@@ -77,15 +77,23 @@ def _approved_target_roots(platform: str) -> tuple[Path, ...]:
     return tuple(dict.fromkeys((home, config_home, data_home, home / ".local/bin")))
 
 
-def _validate_target(target: Path, platform: str) -> Path:
+def _validate_target(
+    target: Path,
+    platform: str,
+    roots: tuple[Path, ...] | None = None,
+    home: Path | None = None,
+) -> Path:
     if not target.is_absolute():
         raise PlanError(f"Link target must be absolute: {target}")
     lexical = _lexical_absolute(target)
     # Resolve existing parent symlinks without following the target itself. This
     # catches a seemingly safe target whose parent redirects outside user roots.
     resolved = _resolved(lexical.parent) / lexical.name
-    roots = _approved_target_roots(platform)
-    if resolved == _resolved(Path.home()) or not any(_is_within(resolved, root) for root in roots):
+    if roots is None:
+        roots = _approved_target_roots(platform)
+    if home is None:
+        home = _resolved(Path.home())
+    if resolved == home or not any(_is_within(resolved, root) for root in roots):
         raise PlanError(f"Link target is outside approved user roots: {target}")
     return resolved
 
@@ -129,12 +137,14 @@ def selected_links(
         raw_links = [link for link in raw_links if link[2] in allowed_link_keys]
     links = sorted(raw_links, key=lambda item: (item[1].casefold(), (item[2] or "").casefold()))
     repo_resolved = _resolved(Path(repo_root))
+    roots = _approved_target_roots(platform)
+    home = _resolved(Path.home())
     result: list[tuple[Path, Path, str]] = []
     seen_targets: set[Path] = set()
     seen_ids: set[str] = set()
     for source_text, target_text, key in links:
         source = _validate_source(Path(source_text))
-        target = _validate_target(Path(target_text), platform)
+        target = _validate_target(Path(target_text), platform, roots, home)
         # A legacy whole-directory link (for example ~/.omp pointing back into
         # the repo) makes every child target resolve onto its own source. Linking
         # there would move the tracked source into backups and then create a
@@ -161,9 +171,11 @@ def build_link_operations(
     platform: str,
     profile: str | None = None,
     allowed_link_keys: frozenset[str] | None = None,
+    links: list[tuple[Path, Path, str]] | None = None,
 ) -> list[Operation]:
     """Return required link mutations in deterministic target order."""
-    links = selected_links(repo_root, platform, profile, allowed_link_keys)
+    if links is None:
+        links = selected_links(repo_root, platform, profile, allowed_link_keys)
     operations: list[Operation] = []
     planned_parents: set[Path] = set()
 
@@ -236,6 +248,7 @@ def _dependency_keys() -> set[str]:
 
 def _runtime_directory_operations(platform: str) -> list[Operation]:
     home = _resolved(Path.home())
+    roots = _approved_target_roots(platform)
     config_home = (
         home / ".config"
         if platform == "windows"
@@ -260,7 +273,7 @@ def _runtime_directory_operations(platform: str) -> list[Operation]:
 
     operations = []
     for directory in sorted(
-        (_validate_target(path / ".oooconf-placeholder", platform).parent for path in directories), key=str
+        (_validate_target(path / ".oooconf-placeholder", platform, roots, home).parent for path in directories), key=str
     ):
         if directory.exists():
             continue
@@ -290,6 +303,7 @@ def build_plan(
     scope: str = "install",
     dependencies: tuple[str, ...] = (),
     profile_name: str | None = None,
+    links: list[tuple[Path, Path, str]] | None = None,
 ) -> dict[str, object]:
     """Build a complete versioned plan without modifying the filesystem."""
     repo_root = _resolved(repo_root)
@@ -314,6 +328,7 @@ def build_plan(
         platform,
         profile.name if profile else None,
         profile.links if profile else None,
+        links,
     )
     if scope == "install":
         directory_operations = _runtime_directory_operations(platform)
@@ -477,17 +492,6 @@ def _render_links(plan: dict[str, Any]) -> str:
     return "\n".join(rows)
 
 
-def _render_managed_links(repo_root: Path, platform: str, profile_name: str | None) -> str:
-    profile = resolve_profile(repo_root, platform, profile_name)
-    links = selected_links(
-        repo_root,
-        platform,
-        profile.name if profile else None,
-        profile.links if profile else None,
-    )
-    return "\n".join(f"{key}|{source}|{target}" for source, target, key in links)
-
-
 def cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build a safe, deterministic oooconf operation plan")
     parser.add_argument("dependencies", nargs="*", help="optional dependency keys to include")
@@ -501,6 +505,19 @@ def cli(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         platform = args.platform or get_platform()
+        if args.emit_managed_links:
+            repo_root = _resolved(args.repo_root)
+            if not (repo_root / "scripts/links.toml").is_file():
+                raise PlanError(f"Repository root does not contain scripts/links.toml: {repo_root}")
+            profile = resolve_profile(repo_root, platform, args.profile)
+            links = selected_links(
+                repo_root,
+                platform,
+                profile.name if profile else None,
+                profile.links if profile else None,
+            )
+            print("\n".join(f"{key}|{source}|{target}" for source, target, key in links))
+            return 0
         plan = build_plan(
             args.repo_root,
             platform,
@@ -508,18 +525,13 @@ def cli(argv: list[str] | None = None) -> int:
             tuple(args.dependencies),
             args.profile,
         )
-        managed_links = (
-            _render_managed_links(args.repo_root.resolve(), platform, args.profile) if args.emit_managed_links else None
-        )
     except (OSError, RuntimeError, PlanError, ProfileError) as error:
         # Keep the exit-code contract (2 = invalid plan) without dumping usage
         # noise on top of the actionable message.
         print(f"{parser.prog}: error: {error}", file=sys.stderr)
         return 2
 
-    if args.emit_managed_links:
-        print(managed_links)
-    elif args.emit_links:
+    if args.emit_links:
         print(_render_links(plan))
     elif args.format == "json":
         print(json.dumps(plan, indent=2, sort_keys=True))
