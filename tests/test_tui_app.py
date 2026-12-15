@@ -50,6 +50,27 @@ def test_build_entries_tree_groups_tui_and_skips_aliases() -> None:
     for alias in ("check", "preview", "upgrade", "help"):
         assert alias not in by_name
 
+    agents = by_name["agents"]
+    assert agents.has_children
+    assert any(child.path == ("agents", "sync") for child in agents.children)
+    mcp = next(child for child in agents.children if child.name == "mcp")
+    assert mcp.path == ("agents", "mcp")
+    assert [child.name for child in mcp.children] == ["sync", "status", "add"]
+    assert mcp.children[1].full_name == "agents mcp status"
+    assert [child.name for child in by_name["secrets"].children] == [
+        "login",
+        "unlock",
+        "sync",
+        "doctor",
+        "list",
+        "ls",
+        "status",
+        "logout",
+        "add",
+        "remove",
+        "rm",
+        "del",
+    ]
 
     assert tui_app.find_command_node(spec, ("agents", "mcp", "status")).handler_id == "oooconf.agents.mcp.status"
     assert tui_app.find_command_node(spec, ("agents", "nope")) is None
