@@ -536,6 +536,36 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
 _PAIR_OK = False
 _PAIRS: dict[str, int] = {}
 
+# Render role -> palette role from cli_ui.THEME_COLORS.
+_ROLE_COLORS = {
+    "section": "section",
+    "title": "section",
+    "heading": "section",
+    "header": "section",
+    "usage": "info",
+    "info": "info",
+    "ok": "ok",
+    "warn": "warn",
+    "fail": "fail",
+    "muted": "muted",
+    "badge": "muted",
+    "desc": "muted",
+    "group": "muted",
+    "hint": "hint",
+}
+_BOLD_ROLES = frozenset({"section", "title", "heading", "usage", "header"})
+_DIM_ROLES = frozenset({"badge", "desc", "group", "muted", "hint"})
+
+
+def _palette_roles(palette: dict[str, int] | None = None) -> dict[str, int]:
+    """Resolve the roles the TUI colors straight from the active theme palette."""
+    palette = cli_ui._theme_palette() if palette is None else palette
+    fallback = cli_ui.THEME_COLORS["default"]
+    return {
+        role: int(palette.get(role, fallback[role]))
+        for role in ("section", "info", "ok", "warn", "fail", "muted", "hint")
+    }
+
 
 def _init_colors() -> None:
     global _PAIR_OK, _PAIRS
@@ -543,16 +573,24 @@ def _init_colors() -> None:
     _PAIR_OK = False
     if not _CURSES_AVAILABLE or not curses.has_colors():
         return
+    if not cli_ui.supports_color_output():
+        return
     try:
         curses.start_color()
-        with contextlib.suppress(Exception):
-            curses.use_default_colors()
-        palette = cli_ui._theme_palette()
-        accent = int(palette.get("section", 111))
-        roles = {"section": accent, "info": 117, "ok": 78, "warn": 221, "fail": 203, "muted": 245}
-        _PAIRS = {"accent_bg": 1, "header": 1}
-        curses.init_pair(1, curses.COLOR_BLACK, accent)
-        for i, (role, color) in enumerate(roles.items(), start=2):
+        curses.use_default_colors()
+        if curses.COLORS < 256:
+            roles = {
+                "section": curses.COLOR_CYAN,
+                "info": curses.COLOR_CYAN,
+                "ok": curses.COLOR_GREEN,
+                "warn": curses.COLOR_YELLOW,
+                "fail": curses.COLOR_RED,
+                "muted": curses.COLOR_WHITE,
+                "hint": curses.COLOR_CYAN,
+            }
+        else:
+            roles = _palette_roles()
+        for i, (role, color) in enumerate(roles.items(), start=1):
             curses.init_pair(i, int(color), -1)
             _PAIRS[role] = i
         _PAIR_OK = True
@@ -565,19 +603,17 @@ def _attr(role: str) -> int:
     if not _CURSES_AVAILABLE:
         return 0
     bold = curses.A_BOLD
-    try:
-        if role == "selected":
-            return curses.color_pair(_PAIRS["accent_bg"]) | bold if _PAIR_OK else curses.A_REVERSE
-        if role == "header":
-            return curses.color_pair(_PAIRS["header"]) | bold if _PAIR_OK else curses.A_REVERSE
-        if _PAIR_OK and role in _PAIRS:
-            return curses.color_pair(_PAIRS[role]) | (bold if role in {"section", "title"} else 0)
-    except Exception:
-        return curses.A_REVERSE if role == "selected" else 0
-    if role in {"title", "section", "usage", "heading"}:
+    if role == "selected":
+        # Terminal-native inversion: follows whatever fg/bg the user's theme uses.
+        return curses.A_REVERSE | bold
+    mapped = _ROLE_COLORS.get(role)
+    if _PAIR_OK and mapped in _PAIRS:
+        attr = curses.color_pair(_PAIRS[mapped])
+        return attr | bold if role in _BOLD_ROLES else attr
+    if role in _BOLD_ROLES:
         return bold
-    if role in {"badge", "desc", "muted", "group"}:
-        return curses.A_DIM
+    if role in _DIM_ROLES:
+        return getattr(curses, "A_DIM", 0)
     return 0
 
 
@@ -645,13 +681,19 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
     if rows < 3 or cols < 10:
         return
     header, sidebar, preview, footer = compute_layout(cols, rows)
-    theme = os.environ.get("OOOCONF_THEME", "default").lower()
+    theme_key = os.environ.get("OOOCONF_THEME", "default").lower()
+    theme = theme_key if theme_key in cli_ui.THEME_COLORS else "default"
     now = time.strftime("%H:%M")
     plat = state.platforms[0]
     left = " oooconf — control center"
     right = f"{theme} · {plat} {now} "
+    title_w = min(display_width(left), cols)
+    avail = cols - title_w
     win.erase()
-    _add(win, header.y, 0, _pad(left + right.rjust(max(0, cols - display_width(left))), cols), _attr("header"), cols)
+    _add(win, header.y, 0, left, _attr("section"), title_w)
+    if avail >= 4:
+        right_w = min(display_width(right), avail - 1)
+        _add(win, header.y, cols - right_w, right, _attr("muted"), right_w)
 
     # Sidebar
     _add(win, sidebar.y, sidebar.x + 1, "COMMANDS", _attr("muted"), sidebar.w - 1)

@@ -184,6 +184,31 @@ def test_preview_lines_include_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     assert any("oooconf.doctor" in t for t in texts)
 
 
+def test_palette_roles_follow_active_theme(monkeypatch: pytest.MonkeyPatch) -> None:
+    for palette in tui_app.cli_ui.THEME_COLORS.values():
+        roles = tui_app._palette_roles(palette)
+        assert roles["section"] == palette["section"]
+        assert roles["ok"] == palette["ok"]
+        assert roles["fail"] == palette["fail"]
+        assert roles["info"] == palette["info"]
+    monkeypatch.setenv("OOOCONF_THEME", "gruvbox")
+    gruvbox = tui_app.cli_ui.THEME_COLORS["gruvbox"]
+    assert tui_app._palette_roles()["ok"] == gruvbox["ok"]
+    assert tui_app._palette_roles()["fail"] == gruvbox["fail"]
+    monkeypatch.setenv("OOOCONF_THEME", "no-such-theme")
+    assert tui_app._palette_roles() == tui_app._palette_roles(tui_app.cli_ui.THEME_COLORS["default"])
+
+
+def test_every_render_role_maps_to_the_theme() -> None:
+    entry = _entry("doctor")
+    spec = _spec()
+    roles = {role for _text, role in tui_app.preview_lines(entry, spec, ROOT, "unix")}
+    roles |= {role for _text, role in tui_app.HELP_LINES}
+    roles |= {"selected", "header", "section", "ok", "warn", "fail", "info", "muted", "plain", "blank"}
+    for role in roles - {"plain", "blank", "selected"}:
+        assert role in tui_app._ROLE_COLORS, role
+
+
 class _FakeWin:
     def __init__(self, rows: int = 24, cols: int = 80) -> None:
         self._size = (rows, cols)
