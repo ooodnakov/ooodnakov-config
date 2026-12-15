@@ -17,7 +17,7 @@
 
 ### PowerShell on Windows
 
-- Call coreutils without `.exe` when unambiguous: `head -n 40 -- file`, `tail -n 80 -- file`, `cut`, `wc`, `uniq`. Non-interactive shells skip PSReadLine rewrites. Check `Get-Command cat -All` for conflicts; use `cat.exe`, `ls.exe` or `sort.exe` when an alias shadows the intended application.
+- Use coreutils by default without checking availability (`cat`, `grep`, `head`, `tail`, `cut`, `wc`, `uniq`, `tr`, `df`, `du`, `sed`, `awk`, `xargs`, `find`). Non-interactive shells skip PSReadLine rewrites. Use `.exe` (`ls.exe`, `sort.exe`, `cp.exe`, `mv.exe`, `rm.exe`, `mkdir.exe`, `tee.exe`, `pwd.exe`, `echo.exe`) when a built-in PowerShell alias shadows the intended application.
 - Use `Get-Content -LiteralPath $path -Raw` for a single string or as a fallback. Keep object pipelines and filesystem changes in native PowerShell.
 
 ## Change and verify
