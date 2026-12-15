@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts/cli"))
 
 import tui_app  # noqa: E402
 from oooconf_cli_spec import load_cli_spec  # noqa: E402
+from tui_app import Rect  # noqa: E402
 
 SPEC_PATH = ROOT / "scripts/cli/oooconf-cli-spec.toml"
 
@@ -261,24 +262,24 @@ def test_preview_lines_include_usage_and_tree_hints(monkeypatch: pytest.MonkeyPa
     assert "doctor" in texts[0]
     assert any(t.startswith("Usage:") for t in texts)
     assert any("oooconf.doctor" in t for t in texts)
-    assert any("Enter runs here" in t for t in texts)
+    assert any("runs here" in t for t in texts)
 
     agents = by_name["agents"]
     agents_texts = [text for text, _role in tui_app.preview_lines(agents, spec, ROOT, "windows")]
     assert "oooconf agents" in agents_texts[0]
     assert any("11 subcommands" in t for t in agents_texts)
-    assert any("Enter opens subcommands" in t for t in agents_texts)
+    assert any("opens subcommands" in t for t in agents_texts)
 
     mcp = next(child for child in agents.children if child.name == "mcp")
     nested = next(child for child in mcp.children if child.name == "status")
     nested_texts = [text for text, _role in tui_app.preview_lines(nested, spec, ROOT, "windows")]
     assert "oooconf agents mcp status" in nested_texts[0]
     assert any(t.startswith("Usage: oooconf agents mcp status") for t in nested_texts)
-    assert any("Enter runs here" in t for t in nested_texts)
+    assert any("runs here" in t for t in nested_texts)
 
     install = by_name["install"]
     install_texts = [text for text, _role in tui_app.preview_lines(install, spec, ROOT, "windows")]
-    assert any("Enter asks to confirm" in t for t in install_texts)
+    assert any("asks to confirm" in t for t in install_texts)
 
 
 def test_palette_roles_follow_active_theme(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -307,6 +308,130 @@ def test_every_render_role_maps_to_the_theme() -> None:
         assert role in tui_app._ROLE_COLORS, role
 
 
+def _is_pua(ch: str) -> bool:
+    code = ord(ch)
+    return 0xE000 <= code <= 0xF8FF or 0xF0000 <= code <= 0xFFFFD
+
+
+def test_tui_glyph_tables_have_same_keys_and_ascii_fallback() -> None:
+    nerd = tui_app._TUI_GLYPHS_NERD
+    ascii_glyphs = tui_app._TUI_GLYPHS_ASCII
+    expected = {
+        "pointer",
+        "chevron_down",
+        "arrow_left",
+        "arrow_right",
+        "arrow_up",
+        "arrow_down",
+        "folder",
+        "file",
+        "check",
+        "warn",
+        "fail",
+        "info",
+        "dot",
+        "keyboard",
+        "help",
+        "search",
+        "terminal",
+        "clock",
+        "theme",
+        "enter",
+        "pane",
+        "power",
+        "linux",
+        "apple",
+        "windows",
+    }
+    assert set(nerd) == set(ascii_glyphs) == expected
+    for value in nerd.values():
+        assert value
+        assert all(_is_pua(ch) for ch in value)
+    for value in ascii_glyphs.values():
+        assert value
+        assert not any(_is_pua(ch) for ch in value)
+    assert ascii_glyphs["pointer"] == ">"
+    assert ascii_glyphs["arrow_left"] == "<-"
+    assert ascii_glyphs["folder"] == "[+]"
+    assert ascii_glyphs["file"] == "[.]"
+    assert ascii_glyphs["enter"] == "Enter"
+    assert ascii_glyphs["check"] == "[ok]"
+
+
+def test_glyph_and_frame_selection_nerd_vs_ascii(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tui_app, "_nerd_enabled", lambda: True)
+    assert tui_app._glyph("pointer") == "\uf105"
+    assert tui_app._glyph("enter") == "\uf149"
+    nerd_frame = tui_app._frame_chars()
+    assert nerd_frame["tl"] == "╭"
+    assert nerd_frame["v"] == "│"
+
+    monkeypatch.setattr(tui_app, "_nerd_enabled", lambda: False)
+    assert tui_app._glyph("pointer") == ">"
+    assert tui_app._glyph("enter") == "Enter"
+    ascii_frame = tui_app._frame_chars()
+    assert ascii_frame["tl"] == "+"
+    assert ascii_frame["v"] == "|"
+
+
+def test_icon_prefix_only_in_nerd_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tui_app, "_nerd_enabled", lambda: False)
+    assert tui_app._icon_prefix("terminal") == ""
+    assert tui_app._icon_prefix("folder") == ""
+
+    monkeypatch.setattr(tui_app, "_nerd_enabled", lambda: True)
+    assert tui_app._icon_prefix("terminal") == tui_app._TUI_GLYPHS_NERD["terminal"] + " "
+    assert tui_app._icon_prefix("enter") == "\uf149 "
+
+
+def test_footer_hint_uses_glyphs_and_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tui_app, "_nerd_enabled", lambda: False)
+    monkeypatch.setenv("OOOCONF_COLOR", "never")
+
+    doctor = _state(["doctor"])
+    hint, _role = tui_app._footer_hint(doctor)
+    assert "navigate" in hint
+    assert "^v navigate" in hint
+    assert "/ filter" in hint
+    assert "run here" in hint
+    assert "Enter run here" in hint
+    assert "terminal" in hint
+    assert "term terminal" not in hint
+    assert "? help" in hint
+    assert "quit" in hint
+    assert "q quit" in hint
+
+    container = tui_app.AppState(entries=tui_app.build_entries(_spec()), platforms=("windows",))
+    names = [e.name for e in container.visible_entries]
+    container.cursor = names.index("agents")
+    hint, _role = tui_app._footer_hint(container)
+    assert "open subcommands" in hint
+    assert "Enter open subcommands" in hint
+
+    assert container.handle_key("ENTER") == "none"
+    assert container.scope == ("agents",)
+    hint, _role = tui_app._footer_hint(container)
+    assert "back" in hint
+    assert "<- back" in hint
+
+    filtering = _state(["doctor", "status"])
+    filtering.filtering = True
+    filtering.query = "doc"
+    hint, _role = tui_app._footer_hint(filtering)
+    assert "filter: /doc" in hint
+    assert "done" in hint
+
+    output = _state(["doctor"])
+    output.output = ["line"]
+    hint, _role = tui_app._footer_hint(output)
+    assert "back to list" in hint
+
+    status = _state(["doctor"])
+    status.status = "boom"
+    hint, _role = tui_app._footer_hint(status)
+    assert "boom" in hint
+
+
 class _FakeWin:
     def __init__(self, rows: int = 24, cols: int = 80) -> None:
         self._size = (rows, cols)
@@ -328,15 +453,26 @@ class _FakeWin:
 def test_draw_smoke_renders_sidebar_preview_footer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OOOCONF_COLOR", "never")
     monkeypatch.setenv("OOOCONF_ASCII", "1")
+    monkeypatch.setenv("OOOCONF_THEME", "gruvbox")
     win = _FakeWin()
-    state = _state(["doctor", "status"])
+    state = _state(["doctor", "status"], platforms=("windows",))
     state.cursor = 0
-    tui_app.draw(win, state, _spec(), ROOT, "unix")
+    tui_app.draw(win, state, _spec(), ROOT, "windows")
     rendered = "\n".join(text for _y, _x, text in win.writes)
     assert "COMMANDS" in rendered
     assert "doctor" in rendered
     assert "Usage:" in rendered
     assert "filter" in rendered
+    assert "Preview" in rendered
+    assert "+" in rendered
+    assert "oooconf — control center" in rendered
+    assert "gruvbox · windows" in rendered
+    assert "Enter runs here and shows output" in rendered
+    assert "term oooconf" not in rendered
+    assert "theme gruvbox" not in rendered
+    assert "pane pane" not in rendered
+    assert "clk " not in rendered
+    assert all(not (0xE000 <= ord(ch) <= 0xF8FF or 0xF0000 <= ord(ch) <= 0xFFFFD) for ch in rendered)
 
 
 def test_draw_smoke_in_subcommands_shows_breadcrumb(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -355,7 +491,81 @@ def test_draw_smoke_in_subcommands_shows_breadcrumb(monkeypatch: pytest.MonkeyPa
     assert "detect" in rendered
     assert "mcp" in rendered
     assert "open subcommands" in rendered
-    assert "← back" in rendered
+    assert "Enter opens subcommands" in rendered
+    assert "<- back" in rendered
+    assert "3 subcommands" in rendered
+    assert "[+] 3 subcommands" not in rendered
+    assert "term " not in rendered
+
+
+def test_draw_nerd_mode_uses_icons_and_rounded_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tui_app, "_nerd_enabled", lambda: True)
+    monkeypatch.setenv("OOOCONF_COLOR", "never")
+    spec = _spec()
+    state = tui_app.AppState(entries=tui_app.build_entries(spec), platforms=("windows",))
+    names = [e.name for e in state.visible_entries]
+    state.cursor = names.index("agents")
+    assert state.handle_key("ENTER") == "none"
+    assert state.scope == ("agents",)
+
+    names = [e.name for e in state.visible_entries]
+    state.cursor = names.index("mcp")
+
+    win = _FakeWin(rows=30, cols=100)
+    tui_app.draw(win, state, spec, ROOT, "windows")
+    rendered = "\n".join(text for _y, _x, text in win.writes)
+    assert "╭" in rendered
+    assert "╮" in rendered
+    assert "│" in rendered
+    assert "\uf105" in rendered
+    assert "\uf07b" in rendered or "\uf15b" in rendered
+    assert "Preview" in rendered
+    assert "\uf149" in rendered
+    assert tui_app._TUI_GLYPHS_NERD["terminal"] in rendered
+    assert tui_app._TUI_GLYPHS_NERD["theme"] in rendered
+    assert tui_app._TUI_GLYPHS_NERD["clock"] in rendered
+    preview_hint = next((text for _y, _x, text in win.writes if "opens subcommands" in text), "")
+    assert tui_app._TUI_GLYPHS_NERD["enter"] in preview_hint
+    assert tui_app._TUI_GLYPHS_NERD["terminal"] in preview_hint
+    lines = [text for _y, _x, text in win.writes]
+    assert any("╭" in line and "Preview" in line for line in lines)
+    assert any("╭" in line and ("COMMANDS" in line or "oooconf" in line) for line in lines)
+
+    state.show_help = True
+    help_win = _FakeWin(rows=30, cols=100)
+    tui_app.draw(help_win, state, spec, ROOT, "windows")
+    help_rendered = "\n".join(text for _y, _x, text in help_win.writes)
+    assert "\uf11c" in help_rendered
+
+    state.show_help = False
+    pending = tui_app.AppState(entries=tui_app.build_entries(spec), platforms=("windows",))
+    pending_names = [e.name for e in pending.visible_entries]
+    pending.cursor = pending_names.index("install")
+    assert pending.handle_key("ENTER") == "confirm"
+    assert pending.pending is not None
+    pending_win = _FakeWin(rows=30, cols=100)
+    tui_app.draw(pending_win, pending, spec, ROOT, "windows")
+    pending_rendered = "\n".join(text for _y, _x, text in pending_win.writes)
+    assert "\uf071" in pending_rendered
+
+
+def test_panel_inner_rect_has_padding(monkeypatch: pytest.MonkeyPatch) -> None:
+    win = _FakeWin(rows=10, cols=40)
+    inner = tui_app._draw_panel(win, Rect(0, 0, 20, 5), "Title", "1/2")
+    assert inner == Rect(2, 1, 16, 3)
+    rendered = "\n".join(text for _y, _x, text in win.writes)
+    assert "+" in rendered
+
+    monkeypatch.setattr(tui_app, "_nerd_enabled", lambda: True)
+    nerd_win = _FakeWin(rows=10, cols=40)
+    assert tui_app._draw_panel(nerd_win, Rect(0, 0, 20, 5), "Title", "1/2") == Rect(2, 1, 16, 3)
+    nerd_rendered = "\n".join(text for _y, _x, text in nerd_win.writes)
+    assert "╭" in nerd_rendered
+
+    small_win = _FakeWin(rows=10, cols=40)
+    small = Rect(0, 0, 7, 5)
+    assert tui_app._draw_panel(small_win, small, "Title", "1/2") == small
+    assert small_win.writes == []
 
 
 def test_main_list_and_guards(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

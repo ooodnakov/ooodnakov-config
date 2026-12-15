@@ -592,18 +592,30 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
         ("", "blank"),
     ]
     if not entry_applicable(entry, _entry_platforms(platform)):
-        lines.append((f"Not available on this platform ({'/'.join(entry.platforms)} only).", "warn"))
+        lines.append(
+            (f"{_icon_prefix('warn')}Not available on this platform ({'/'.join(entry.platforms)} only).", "warn")
+        )
         lines.append(("", "blank"))
     elif entry.has_children:
         child_names = " ".join(child.name for child in entry.children)
-        lines.append((f"▸ {len(entry.children)} subcommands: {child_names}", "info"))
-        lines.append(("Enter opens subcommands · e runs this command in the terminal", "hint"))
+        lines.append((f"{_icon_prefix('folder')}{len(entry.children)} subcommands: {child_names}", "info"))
+        lines.append(
+            (
+                f"{_icon_prefix('enter')}Enter opens subcommands · {_icon_prefix('terminal')}e runs this command in the terminal",
+                "hint",
+            )
+        )
         lines.append(("", "blank"))
     elif entry.path in CAPTURED_SAFE:
-        lines.append(("Enter runs here and shows output · e runs in the terminal", "hint"))
+        lines.append(
+            (
+                f"{_icon_prefix('enter')}Enter runs here and shows output · {_icon_prefix('terminal')}e runs in the terminal",
+                "hint",
+            )
+        )
         lines.append(("", "blank"))
     else:
-        lines.append(("Enter asks to confirm, then runs in the terminal", "hint"))
+        lines.append((f"{_icon_prefix('enter')}Enter asks to confirm, then runs in the terminal", "hint"))
         lines.append(("", "blank"))
 
     body = ""
@@ -638,6 +650,85 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
 # --------------------------------------------------------------------------- #
 # Curses rendering (thin shell over the pure state above)
 # --------------------------------------------------------------------------- #
+
+_TUI_GLYPHS_NERD = {
+    "pointer": "\uf105",
+    "chevron_down": "\uf107",
+    "arrow_left": "\uf060",
+    "arrow_right": "\uf061",
+    "arrow_up": "\uf062",
+    "arrow_down": "\uf063",
+    "folder": "\uf07b",
+    "file": "\uf15b",
+    "check": "\uf00c",
+    "warn": "\uf071",
+    "fail": "\uf057",
+    "info": "\uf05a",
+    "dot": "\uf111",
+    "keyboard": "\uf11c",
+    "help": "\uf059",
+    "search": "\uf002",
+    "terminal": "\uf120",
+    "clock": "\uf017",
+    "theme": "\uf1fc",
+    "enter": "\uf149",
+    "pane": "\uf0db",
+    "power": "\uf011",
+    "linux": "\uf17c",
+    "apple": "\uf179",
+    "windows": "\uf17a",
+}
+_TUI_GLYPHS_ASCII = {
+    "pointer": ">",
+    "chevron_down": "v",
+    "arrow_left": "<-",
+    "arrow_right": "->",
+    "arrow_up": "^",
+    "arrow_down": "v",
+    "folder": "[+]",
+    "file": "[.]",
+    "check": "[ok]",
+    "warn": "[!]",
+    "fail": "[x]",
+    "info": "[i]",
+    "dot": "*",
+    "keyboard": "keys",
+    "help": "?",
+    "search": "/",
+    "terminal": "term",
+    "clock": "clk",
+    "theme": "theme",
+    "enter": "Enter",
+    "pane": "pane",
+    "power": "q",
+    "linux": "linux",
+    "apple": "macos",
+    "windows": "win",
+}
+
+
+def _nerd_enabled() -> bool:
+    return cli_ui.supports_nerd_font_output() and cli_ui.can_encode("\uf105")
+
+
+def _glyph(name: str) -> str:
+    table = _TUI_GLYPHS_NERD if _nerd_enabled() else _TUI_GLYPHS_ASCII
+    return table.get(name, "")
+
+
+def _icon_prefix(name: str) -> str:
+    """Nerd-mode icon prefix; empty in ASCII fallback so text stays clean."""
+    if not _nerd_enabled():
+        return ""
+    glyph = _glyph(name)
+    return f"{glyph} " if glyph else ""
+
+
+def _frame_chars() -> dict[str, str]:
+    if _nerd_enabled():
+        return {"tl": "╭", "tr": "╮", "bl": "╰", "br": "╯", "h": "─", "v": "│"}
+    return {"tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|"}
+
 
 _PAIR_OK = False
 _PAIRS: dict[str, int] = {}
@@ -737,6 +828,31 @@ def _pad(text: str, width: int) -> str:
     return text + " " * missing if missing > 0 else text
 
 
+def _draw_panel(win: Any, rect: Rect, title: str, right_label: str = "", role: str = "muted") -> Rect:
+    if rect.h < 3 or rect.w < 8:
+        return rect
+    for y in range(rect.y, rect.y + rect.h):
+        _add(win, y, rect.x, " " * rect.w, 0, rect.w)
+    chars = _frame_chars()
+    inner_w = max(0, rect.w - 2)
+    left_piece = truncate(f" {title} ", inner_w) if title else ""
+    if right_label:
+        right_piece = f" {right_label} "
+        if display_width(left_piece) + display_width(right_piece) <= inner_w:
+            gap = inner_w - display_width(left_piece) - display_width(right_piece)
+            middle = left_piece + chars["h"] * gap + right_piece
+        else:
+            middle = left_piece + chars["h"] * max(0, inner_w - display_width(left_piece))
+    else:
+        middle = left_piece + chars["h"] * max(0, inner_w - display_width(left_piece))
+    _add(win, rect.y, rect.x, chars["tl"] + middle + chars["tr"], _attr(role), rect.w)
+    for y in range(rect.y + 1, rect.y + rect.h - 1):
+        _add(win, y, rect.x, chars["v"], _attr("muted"))
+        _add(win, y, rect.x + rect.w - 1, chars["v"], _attr("muted"))
+    _add(win, rect.y + rect.h - 1, rect.x, chars["bl"] + chars["h"] * inner_w + chars["br"], _attr("muted"), rect.w)
+    return Rect(rect.x + 2, rect.y + 1, max(1, rect.w - 4), max(1, rect.h - 2))
+
+
 def _sidebar_rows(state: AppState) -> list[tuple[str, Entry | str, int]]:
     """(kind, payload, entry_index) — group headers carry no cursor stop."""
     rows: list[tuple[str, Entry | str, int]] = []
@@ -750,15 +866,23 @@ def _sidebar_rows(state: AppState) -> list[tuple[str, Entry | str, int]]:
     return rows
 
 
-def _draw_modal(win: Any, cols: int, rows: int, lines: list[tuple[str, str]], width: int) -> None:
+def _draw_modal(
+    win: Any,
+    cols: int,
+    rows: int,
+    lines: list[tuple[str, str]],
+    width: int,
+    *,
+    title_icon: str = "",
+) -> None:
     height = len(lines) + 2
     w = min(width, max(10, cols - 4))
     h = min(height, max(3, rows - 2))
     x = max(0, (cols - w) // 2)
     y = max(0, (rows - h) // 2)
-    box = cli_ui.supports_nerd_font_output()
-    tl, tr, bl, br = ("╭", "╮", "╰", "╯") if box else ("+", "+", "+", "+")
-    horiz, vert = ("─", "│") if box else ("-", "|")
+    chars = _frame_chars()
+    tl, tr, bl, br = chars["tl"], chars["tr"], chars["bl"], chars["br"]
+    horiz, vert = chars["h"], chars["v"]
     for i in range(1, h - 1):
         _add(win, y + i, x, " " * w, 0, w)
     _add(win, y, x, tl + horiz * max(0, w - 2) + tr, _attr("section"), w)
@@ -767,6 +891,8 @@ def _draw_modal(win: Any, cols: int, rows: int, lines: list[tuple[str, str]], wi
         _add(win, y + i, x + w - 1, vert, _attr("muted"))
     _add(win, y + h - 1, x, bl + horiz * max(0, w - 2) + br, _attr("section"), w)
     for i, (text, role) in enumerate(lines[: h - 2]):
+        if i == 0 and title_icon:
+            text = f"{title_icon} {text}"
         _add(win, y + 1 + i, x + 2, text, _attr(role), w - 4)
 
 
@@ -787,30 +913,35 @@ HELP_LINES: tuple[tuple[str, str], ...] = (
 
 def _footer_hint(state: AppState) -> tuple[str, str]:
     """Context-sensitive key hint and its color role."""
+    g = _TUI_GLYPHS_NERD if _nerd_enabled() else _TUI_GLYPHS_ASCII
     if state.filtering:
-        return f" filter: /{state.query}▌   Enter done · Esc clear · ↑↓ move ", "muted"
+        return (
+            f" {g['search']} filter: /{state.query}▌   {g['enter']} done · {g['arrow_left']} clear · "
+            f"{g['arrow_up']}{g['arrow_down']} move ",
+            "muted",
+        )
     if state.running:
-        return " running… · Ctrl-C stop ", "warn"
+        return f" {_icon_prefix('terminal')}running… · Ctrl-C stop ", "warn"
     if state._in_output():
-        return " preview output · Esc/q back to list · PgUp/PgDn scroll ", "muted"
+        return f" {g['arrow_left']} back to list · {g['arrow_up']}{g['arrow_down']} scroll ", "muted"
     if state.status:
-        return f" {state.status} ", "warn"
+        return f" {_icon_prefix('info')}{state.status} ", "warn"
     entry = state.current
     parts: list[str] = []
     if state.scope:
-        parts.append("← back")
-    parts.append("↑↓ navigate")
-    parts.append("/ filter")
+        parts.append(f"{g['arrow_left']} back")
+    parts.append(f"{g['arrow_up']}{g['arrow_down']} navigate")
+    parts.append(f"{g['search']} filter")
     if entry is not None and entry.has_children:
-        parts.append("⏎ open subcommands")
+        parts.append(f"{g['enter']} open subcommands")
     elif entry is not None and entry.path in CAPTURED_SAFE:
-        parts.append("⏎ run here")
+        parts.append(f"{g['enter']} run here")
     elif entry is not None:
-        parts.append("⏎ run in terminal")
-    parts.append("e terminal")
-    parts.append("Tab pane")
-    parts.append("? help")
-    parts.append("q quit")
+        parts.append(f"{g['enter']} run in terminal")
+    parts.append(f"{_icon_prefix('terminal')}terminal")
+    parts.append(f"{_icon_prefix('pane')}pane")
+    parts.append(f"{g['help']} help")
+    parts.append(f"{g['power']} quit")
     return " " + " · ".join(parts) + " ", "muted"
 
 
@@ -823,8 +954,9 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
     theme = theme_key if theme_key in cli_ui.THEME_COLORS else "default"
     now = time.strftime("%H:%M")
     plat = state.platforms[0]
-    left = " oooconf — control center"
-    right = f"{theme} · {plat} {now} "
+    left = f" {_icon_prefix('terminal')}oooconf — control center"
+    plat_key = "apple" if plat == "macos" else plat
+    right = f"{_icon_prefix('theme')}{theme} · {_icon_prefix(plat_key)}{plat} {_icon_prefix('clock')}{now} "
     title_w = min(display_width(left), cols)
     avail = cols - title_w
     win.erase()
@@ -833,21 +965,26 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         right_w = min(display_width(right), avail - 1)
         _add(win, header.y, cols - right_w, right, _attr("muted"), right_w)
 
+    # Side-by-side leaves one blank gap column before the preview panel.
+    if preview.x > sidebar.x + sidebar.w - 1 and cols >= 64:
+        side_rect = Rect(sidebar.x, sidebar.y, max(8, sidebar.w - 1), sidebar.h)
+        preview_rect = preview
+    else:
+        side_rect = sidebar
+        preview_rect = preview
+
     # Sidebar
-    crumb = " > ".join(("oooconf", *state.scope)) if state.scope else "COMMANDS"
     shown = state.filtered
+    crumb = f" {_glyph('pointer')} ".join(("oooconf", *state.scope)) if state.scope else "COMMANDS"
     count = f"{len(shown)}/{len(state.visible_entries)}"
-    count_w = display_width(count)
-    crumb_w = max(1, sidebar.w - count_w - 3)
-    _add(win, sidebar.y, sidebar.x + 1, crumb, _attr("muted"), crumb_w)
-    _add(win, sidebar.y, sidebar.x + max(0, sidebar.w - count_w - 2), count, _attr("muted"))
-    row_y = sidebar.y + 1
+    inner = _draw_panel(win, side_rect, crumb, count)
+    row_y = inner.y
     if state.query or state.filtering:
         prompt = f"/{state.query}" + ("▌" if state.filtering else "")
-        _add(win, row_y, sidebar.x + 1, prompt, _attr("info"), sidebar.w - 1)
+        _add(win, row_y, inner.x, prompt, _attr("info"), inner.w)
         row_y += 1
     body_rows = _sidebar_rows(state)
-    visible_h = max(1, sidebar.y + sidebar.h - row_y)
+    visible_h = max(1, inner.y + inner.h - row_y)
     cursor_row = next((i for i, r in enumerate(body_rows) if r[2] == state.cursor), 0)
     state.list_offset = max(0, min(state.list_offset, max(0, len(body_rows) - visible_h)))
     if cursor_row < state.list_offset:
@@ -861,45 +998,68 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         kind, payload, idx = body_rows[i]
         y = row_y + slot
         if kind == "group":
-            _add(win, y, sidebar.x + 1, str(payload), _attr("group"), sidebar.w - 1)
+            _add(win, y, inner.x, f"{cli_ui.icon('section')} {payload}", _attr("group"), inner.w)
             continue
         assert isinstance(payload, Entry)
         entry = payload
         selected = idx == state.cursor and state.focus == "list"
         dim = not entry_applicable(entry, state.platforms)
-        marker = "▸ " if idx == state.cursor else "  "
+        marker = f"{_glyph('pointer')} " if idx == state.cursor else "  "
+        if len(entry.path) == 1:
+            icon = cli_ui.cmd_icon(entry.path[0])
+        else:
+            icon = _glyph("folder") if entry.has_children else _glyph("file")
         suffix = ""
         if entry.has_children:
-            suffix += f" >{len(entry.children)}"
+            suffix += f" {_glyph('pointer')}{len(entry.children)}"
         if dim:
             suffix += f" ·{entry.platforms[0]}"
-        text = f"{marker}{cli_ui.cmd_icon(entry.path[0])} {entry.name}{suffix}"
+        text = f"{marker}{icon} {entry.name}{suffix}"
         if selected:
-            _add(win, y, sidebar.x, _pad(" " + text, sidebar.w), _attr("selected"), sidebar.w)
+            _add(win, y, inner.x, _pad(" " + text, inner.w), _attr("selected"), inner.w)
         else:
-            _add(win, y, sidebar.x + 1, text, _attr("muted" if dim else "plain"), sidebar.w - 1)
+            _add(win, y, inner.x + 1, text, _attr("muted" if dim else "plain"), inner.w - 1)
     if not shown:
-        _add(win, row_y, sidebar.x + 1, "no match — Esc clears filter", _attr("warn"), sidebar.w - 1)
+        _add(win, row_y, inner.x + 1, "no match — Esc clears filter", _attr("warn"), inner.w - 1)
 
-    # Divider + preview / output
-    if preview.x > sidebar.x + sidebar.w - 1 and cols >= 64:
-        for y in range(sidebar.y, sidebar.y + sidebar.h):
-            _add(win, y, preview.x - 1, "│" if cli_ui.supports_nerd_font_output() else "|", _attr("muted"))
-    px = preview.x + (0 if preview.x == sidebar.x else 1)
-    pw = max(1, preview.w - (1 if preview.x == sidebar.x else 2))
-    if state._in_output() and (state.output or state.running):
-        _draw_output(win, state, px, preview.y, pw, preview.h)
+    # Preview / output
+    output_active = state._in_output() and (state.output or state.running)
+    if output_active:
+        panel_title = "Output"
+        if state.running:
+            panel_right = "running"
+        elif state.output_code is not None:
+            panel_right = f"exit {state.output_code}"
+        else:
+            panel_right = ""
+    else:
+        panel_title = "Preview"
+        panel_right = ""
+    pane_inner = _draw_panel(win, preview_rect, panel_title, panel_right)
+    if output_active:
+        _draw_output(win, state, pane_inner.x, pane_inner.y, pane_inner.w, pane_inner.h)
     else:
         current = state.current
         if current is not None:
-            _draw_preview(win, state, current, spec, repo_root, platform, px, preview.y, pw, preview.h)
+            _draw_preview(
+                win,
+                state,
+                current,
+                spec,
+                repo_root,
+                platform,
+                pane_inner.x,
+                pane_inner.y,
+                pane_inner.w,
+                pane_inner.h,
+            )
 
     # Footer
     hint, hint_role = _footer_hint(state)
     _add(win, footer.y, 0, _pad(hint, cols), _attr(hint_role), cols)
 
     if state.show_help:
-        _draw_modal(win, cols, rows, list(HELP_LINES), 72)
+        _draw_modal(win, cols, rows, list(HELP_LINES), 72, title_icon=_icon_prefix("keyboard").strip())
     if state.pending is not None:
         _draw_modal(
             win,
@@ -914,6 +1074,7 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
                 ("  y / Enter   run      n / Esc   cancel", "warn"),
             ],
             58,
+            title_icon=_icon_prefix("warn").strip(),
         )
     win.refresh()
 
@@ -934,7 +1095,7 @@ def _draw_preview(win, state, entry, spec, repo_root, platform, x, y, w, h) -> N
 
 
 def _draw_output(win, state, x, y, w, h) -> None:
-    frame = SPINNER_FRAMES if cli_ui.can_encode(SPINNER_FRAMES[0]) else ASCII_SPINNER_FRAMES
+    frame = SPINNER_FRAMES if _nerd_enabled() else ASCII_SPINNER_FRAMES
     tick = int(time.monotonic() * 10) % len(frame)
     title = state.output_title or "output"
     if state.running:
@@ -942,7 +1103,8 @@ def _draw_output(win, state, x, y, w, h) -> None:
         body_y = y + 1
     else:
         role = "ok" if state.output_code == 0 else "fail"
-        _add(win, y, x, f"{title} — exit {state.output_code}", _attr(role), w)
+        status_prefix = _icon_prefix("check" if state.output_code == 0 else "fail")
+        _add(win, y, x, f"{status_prefix}{title} — exit {state.output_code}", _attr(role), w)
         body_y = y + 1
     body_h = max(1, h - 1)
     wrapped: list[str] = []

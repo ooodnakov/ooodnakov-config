@@ -81,10 +81,12 @@ by group, with fuzzy filtering (`/`), a live help preview, and keyboard flow:
   after you press Enter at the prompt
 - `e` runs the selected command in the terminal immediately
 
-The dashboard follows `OOOCONF_THEME` and the usual UI overrides
-(`OOOCONF_ASCII=1`, `NO_COLOR`). Without an interactive terminal it prints a
-hint and exits non-zero; `oooconf tui --list` prints plain tab-separated
-rows (group, full command path, description) for scripts.
+The dashboard uses Nerd Font icons, rounded panel frames, arrows and key
+hints when the terminal supports them (with `OOOCONF_ASCII=1` or a non-UTF
+terminal falling back to plain `+ - |` frames and text tokens), follows
+`OOOCONF_THEME`, and honors `NO_COLOR`. Without an interactive terminal it
+prints a hint and exits non-zero; `oooconf tui --list` prints plain
+tab-separated rows (group, full command path, description) for scripts.
 
 ## Unattended runs
 
