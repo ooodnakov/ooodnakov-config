@@ -4,21 +4,22 @@
 Layout (Operate mode — scan, filter, act, watch output)::
 
     oooconf ── control center                    catppuccin · windows  12:03
-    COMMANDS                │  <icon> doctor
+    COMMANDS                │  <icon> oooconf doctor
     SETUP                   │  Run structured health checks
       bootstrap ·unix       │  [linux macos windows]  oooconf.doctor
       install               │  ─────────────────────
     INSPECT & VALIDATE      │  Usage: oooconf doctor ...
       ▸ doctor              │
-    ↑↓ navigate · / filter · ⏎ run · e terminal · ? help · q quit
+    ↑↓ navigate · / filter · ⏎ open/run · e terminal · ? help · q quit
 
-Read-only commands (doctor/status/plan/dry-run/version) run captured into
-the preview pane with a live spinner; everything mutating or prompting runs
-in the real terminal (curses suspends, the command inherits the tty, then
-the TUI exits with its exit code). Destructive commands ask first.
-
-Non-interactive use is untouched: without a tty, `--list` prints plain rows
-and a bare launch prints a hint — pipes and `--format json` stay byte-stable.
+The list is the real command tree: containers (agents, secrets, snapshot,
+shell, wm, fleet) open into their subcommands with Enter/→; ←/h goes back.
+Read-only leaves run captured into the preview pane with a live spinner;
+everything mutating or prompting asks first, then runs in the real terminal
+(curses suspends, the command inherits the tty, then the TUI resumes after
+Enter). Non-interactive use is untouched: without a tty, `--list` prints
+plain rows and a bare launch prints a hint — pipes and `--format json` stay
+byte-stable.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import sys
 import threading
 import time
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -43,8 +45,8 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import cli_ui  # noqa: E402
 import tui as _tui  # noqa: E402
-from oooconf_cli_spec import CliSpec, load_cli_spec  # noqa: E402
-from render_help import MAIN_GROUPS, render_command  # noqa: E402
+from oooconf_cli_spec import CliSpec, Command, load_cli_spec  # noqa: E402
+from render_help import MAIN_GROUPS, _render_spec_fallback, render_command  # noqa: E402
 
 curses: Any
 try:
@@ -59,34 +61,26 @@ except ImportError:  # pragma: no cover - exercised via monkeypatch in tests
 SPEC_REL_PATH = Path("scripts/cli/oooconf-cli-spec.toml")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
-# Read-only commands whose output is safe to capture into the pane.
-CAPTURED_SAFE = frozenset({"doctor", "status", "plan", "dry-run", "version"})
-# Commands that change files/state or prompt: confirm, then run in terminal.
-DESTRUCTIVE = frozenset(
+# Read-only command paths whose output is safe to capture into the pane.
+CAPTURED_SAFE: frozenset[tuple[str, ...]] = frozenset(
     {
-        "bootstrap",
-        "install",
-        "deps",
-        "update",
-        "delete",
-        "remove",
-        "apply",
-        "rollback",
-        "lock",
-        "update-pins",
-        "completions",
-        "link",
-        "secrets",
-        "env",
-        "shell",
-        "color",
-        "delta",
-        "agents",
-        "fleet",
-        "wm",
-        "komorebi",
-        "snapshot",
-        "minimal",
+        ("doctor",),
+        ("status",),
+        ("plan",),
+        ("dry-run",),
+        ("version",),
+        ("snapshot", "inspect"),
+        ("agents", "detect"),
+        ("agents", "doctor"),
+        ("agents", "status"),
+        ("agents", "mcp", "status"),
+        ("secrets", "doctor"),
+        ("secrets", "list"),
+        ("secrets", "ls"),
+        ("secrets", "status"),
+        ("shell", "status"),
+        ("wm", "status"),
+        ("wm", "bar", "status"),
     }
 )
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -104,11 +98,26 @@ class _ExternalRun(Exception):
 
 @dataclass(frozen=True)
 class Entry:
-    name: str
+    """One node in the oooconf command tree (path is the full command path)."""
+
+    path: tuple[str, ...]
     description: str
     handler_id: str
     platforms: tuple[str, ...]
     group: str
+    children: tuple[Entry, ...] = ()
+
+    @property
+    def name(self) -> str:
+        return self.path[-1]
+
+    @property
+    def full_name(self) -> str:
+        return " ".join(self.path)
+
+    @property
+    def has_children(self) -> bool:
+        return bool(self.children)
 
 
 @dataclass(frozen=True)
@@ -131,8 +140,36 @@ def entry_applicable(entry: Entry, platforms: tuple[str, ...]) -> bool:
     return any(p in entry.platforms for p in platforms)
 
 
+def find_command_node(spec: CliSpec, path: Sequence[str]) -> Command | None:
+    """Resolve a full command path in the spec tree (None if unknown)."""
+    if not path:
+        return None
+    node = spec.commands.get(path[0])
+    for segment in path[1:]:
+        if node is None:
+            return None
+        node = node.subcommands.get(segment)
+    return node
+
+
+def _build_entry(path: tuple[str, ...], cmd: Command, group: str) -> Entry:
+    children = tuple(
+        _build_entry((*path, sub_name), sub_cmd, group)
+        for sub_name, sub_cmd in cmd.subcommands.items()
+        if sub_cmd.alias_for is None
+    )
+    return Entry(
+        path=path,
+        description=cmd.description,
+        handler_id=cmd.handler_id,
+        platforms=cmd.platforms,
+        group=group,
+        children=children,
+    )
+
+
 def build_entries(spec: CliSpec) -> list[Entry]:
-    """Canonical commands in MAIN_GROUPS order, leftovers under Other."""
+    """Command tree roots in MAIN_GROUPS order, leftovers under Other."""
     group_of: dict[str, str] = {}
     for _icon, title, names in MAIN_GROUPS:
         for name in names:
@@ -141,15 +178,7 @@ def build_entries(spec: CliSpec) -> list[Entry]:
     for name, cmd in spec.commands.items():
         if cmd.alias_for is not None or name in {"help"}:
             continue
-        entries.append(
-            Entry(
-                name=name,
-                description=cmd.description,
-                handler_id=cmd.handler_id,
-                platforms=cmd.platforms,
-                group=group_of.get(name, "Other"),
-            )
-        )
+        entries.append(_build_entry((name,), cmd, group_of.get(name, "Other")))
     group_rank = {title: i for i, (_icon, title, _names) in enumerate(MAIN_GROUPS)}
     member_rank = {name: i for _icon, _title, names in MAIN_GROUPS for i, name in enumerate(names)}
     spec_order = {name: i for i, name in enumerate(spec.commands)}
@@ -294,16 +323,17 @@ def compute_layout(cols: int, rows: int) -> tuple[Rect, Rect, Rect, Rect]:
     return header, sidebar, preview, footer
 
 
-def build_command_argv(name: str, repo_root: Path, platform: str) -> list[str]:
+def build_command_argv(command: str | Sequence[str], repo_root: Path, platform: str) -> list[str]:
+    parts = [command] if isinstance(command, str) else list(command)
     if platform == "windows":
         return [
             "pwsh",
             "-NoProfile",
             "-File",
             str(repo_root / "scripts/setup/ooodnakov.ps1"),
-            name,
+            *parts,
         ]
-    return ["bash", str(repo_root / "scripts/setup/ooodnakov.sh"), name]
+    return ["bash", str(repo_root / "scripts/setup/ooodnakov.sh"), *parts]
 
 
 def strip_ansi(text: str) -> str:
@@ -314,6 +344,7 @@ def strip_ansi(text: str) -> str:
 class AppState:
     entries: list[Entry]
     platforms: tuple[str, ...] = field(default_factory=current_platforms)
+    scope: tuple[str, ...] = ()
     cursor: int = 0
     query: str = ""
     filtering: bool = False
@@ -332,8 +363,26 @@ class AppState:
     list_offset: int = 0
 
     @property
+    def scope_entry(self) -> Entry | None:
+        if not self.scope:
+            return None
+        nodes: Sequence[Entry] = self.entries
+        node: Entry | None = None
+        for segment in self.scope:
+            node = next((e for e in nodes if e.name == segment), None)
+            if node is None:
+                return None
+            nodes = node.children
+        return node
+
+    @property
+    def visible_entries(self) -> list[Entry]:
+        node = self.scope_entry
+        return list(node.children) if node is not None else list(self.entries)
+
+    @property
     def filtered(self) -> list[Entry]:
-        return filter_entries(self.entries, self.query)
+        return filter_entries(self.visible_entries, self.query)
 
     @property
     def current(self) -> Entry | None:
@@ -346,20 +395,40 @@ class AppState:
         items = self.filtered
         self.cursor = max(0, min(self.cursor, len(items) - 1)) if items else 0
 
+    def enter_scope(self, entry: Entry) -> None:
+        self.scope = entry.path
+        self.cursor = 0
+        self.query = ""
+        self.filtering = False
+        self.preview_scroll = 0
+        self.list_offset = 0
+        self.status = ""
+
+    def go_up(self) -> bool:
+        if not self.scope:
+            return False
+        left_name = self.scope[-1]
+        self.scope = self.scope[:-1]
+        self.query = ""
+        self.filtering = False
+        self.preview_scroll = 0
+        self.list_offset = 0
+        names = [e.name for e in self.visible_entries]
+        self.cursor = names.index(left_name) if left_name in names else 0
+        return True
+
     def _decide_run(self, entry: Entry, external: bool) -> str:
         if not entry_applicable(entry, self.platforms):
-            self.status = f"{entry.name} is not available on this platform"
+            self.status = f"{entry.full_name} is not available on this platform"
             return "none"
-        if entry.name == "tui":
+        if entry.path == ("tui",):
             self.status = "already in the TUI"
             return "none"
-        if entry.name in DESTRUCTIVE:
-            self.pending = entry
-            self.pending_action = "run_external"
-            return "confirm"
-        if external or entry.name not in CAPTURED_SAFE:
-            return "run_external"
-        return "run_captured"
+        if entry.path in CAPTURED_SAFE:
+            return "run_external" if external else "run_captured"
+        self.pending = entry
+        self.pending_action = "run_external"
+        return "confirm"
 
     def handle_key(self, key: str, page: int = 10) -> str:
         """Mutate state for one normalized key; return an action token."""
@@ -373,7 +442,7 @@ class AppState:
                 self.pending_action = ""
                 return action
             if key in {"n", "N", "ESC"}:
-                self.status = f"cancelled: {self.pending.name}"
+                self.status = f"cancelled: {self.pending.full_name}"
                 self.pending = None
                 self.pending_action = ""
             return "none"
@@ -404,6 +473,14 @@ class AppState:
             self.cursor = max(0, self.cursor - 1)
         elif key in {"DOWN", "j"} and self.focus == "list":
             self.cursor = min(len(items) - 1, self.cursor + 1) if items else 0
+        elif key in {"RIGHT", "l"} and self.focus == "list":
+            entry = self.current
+            if entry is not None and entry.has_children:
+                self.enter_scope(entry)
+                return "none"
+        elif key in {"LEFT", "h"} and self.focus == "list":
+            if self.go_up():
+                return "none"
         elif key == "PGUP":
             if self.focus == "list":
                 self.cursor = max(0, self.cursor - page)
@@ -454,6 +531,9 @@ class AppState:
             if self.focus == "output" and self._in_output():
                 self.focus = "list"
             elif entry is not None:
+                if entry.has_children:
+                    self.enter_scope(entry)
+                    return "none"
                 return self._decide_run(entry, external=False)
         elif key in {"e", "E"}:
             entry = self.current
@@ -466,6 +546,8 @@ class AppState:
                 self.output_code = None
             elif self.focus != "list":
                 self.focus = "list"
+            elif self.scope:
+                self.go_up()
         elif key == "q":
             if self._in_output():
                 self.focus = "list"
@@ -490,10 +572,18 @@ class AppState:
                 self.output_follow = False
 
 
+def _entry_platforms(platform: str) -> tuple[str, ...]:
+    if platform == "auto":
+        return current_platforms()
+    if platform == "windows":
+        return ("windows",)
+    return ("linux", "macos")
+
+
 def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -> list[tuple[str, str]]:
     """(text, role) lines for the preview pane: identity, badges, help body."""
     lines: list[tuple[str, str]] = [
-        (f"{cli_ui.cmd_icon(entry.name)}  oooconf {entry.name}", "title"),
+        (f"{cli_ui.cmd_icon(entry.path[0])}  oooconf {entry.full_name}", "title"),
         (entry.description, "desc"),
         (
             f"[{' '.join(entry.platforms)}]   {entry.handler_id}   · {entry.group}",
@@ -501,13 +591,29 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
         ),
         ("", "blank"),
     ]
-    if not entry_applicable(
-        entry,
-        current_platforms() if platform == "auto" else ("windows",) if platform == "windows" else ("linux", "macos"),
-    ):
+    if not entry_applicable(entry, _entry_platforms(platform)):
         lines.append((f"Not available on this platform ({'/'.join(entry.platforms)} only).", "warn"))
         lines.append(("", "blank"))
-    body = render_command(spec, entry.name, repo_root, platform=platform) or ""
+    elif entry.has_children:
+        child_names = " ".join(child.name for child in entry.children)
+        lines.append((f"▸ {len(entry.children)} subcommands: {child_names}", "info"))
+        lines.append(("Enter opens subcommands · e runs this command in the terminal", "hint"))
+        lines.append(("", "blank"))
+    elif entry.path in CAPTURED_SAFE:
+        lines.append(("Enter runs here and shows output · e runs in the terminal", "hint"))
+        lines.append(("", "blank"))
+    else:
+        lines.append(("Enter asks to confirm, then runs in the terminal", "hint"))
+        lines.append(("", "blank"))
+
+    body = ""
+    if len(entry.path) == 1:
+        body = render_command(spec, entry.name, repo_root, platform=platform) or ""
+    if not body:
+        node = find_command_node(spec, entry.path)
+        if node is not None:
+            fallback = _render_spec_fallback(entry.full_name, node)
+            body = f"== oooconf {entry.full_name}\n{'-' * (len(entry.full_name) + 11)}\n{fallback}\n"
     body_lines = strip_ansi(body).splitlines()
     # render_command prepends its own `oooconf <name>` section header (2 lines).
     if len(body_lines) >= 2 and body_lines[0].strip().startswith("oooconf"):
@@ -635,8 +741,9 @@ def _sidebar_rows(state: AppState) -> list[tuple[str, Entry | str, int]]:
     """(kind, payload, entry_index) — group headers carry no cursor stop."""
     rows: list[tuple[str, Entry | str, int]] = []
     last_group = ""
+    show_groups = not state.scope and not state.query
     for idx, entry in enumerate(state.filtered):
-        if not state.query and entry.group != last_group:
+        if show_groups and entry.group != last_group:
             rows.append(("group", entry.group.upper(), -1))
             last_group = entry.group
         rows.append(("entry", entry, idx))
@@ -666,14 +773,45 @@ def _draw_modal(win: Any, cols: int, rows: int, lines: list[tuple[str, str]], wi
 HELP_LINES: tuple[tuple[str, str], ...] = (
     ("Keys", "title"),
     ("  ↑ ↓ / j k    move · PgUp PgDn · g G top/bottom", "plain"),
+    ("  Enter / →    open subcommands, or run a leaf command", "plain"),
+    ("  ← / h        back to the parent command list", "plain"),
     ("  /            fuzzy filter (type, Enter done, Esc clear)", "plain"),
     ("  Tab          focus preview / output pane", "plain"),
-    ("  Enter        run — read-only here, mutating in terminal", "plain"),
-    ("  e            run in terminal immediately", "plain"),
-    ("  ?            this help · q / Esc back · Ctrl-C stop run", "plain"),
+    ("  e            run the selected command in the terminal", "plain"),
+    ("  ?            this help · q quit · Ctrl-C stop a run", "plain"),
     ("", "blank"),
+    ("Read-only leaves run here with live output; mutating ones ask first.", "muted"),
     ("Theme: OOOCONF_THEME · Icons: OOOCONF_ASCII=1 · No color: NO_COLOR", "muted"),
 )
+
+
+def _footer_hint(state: AppState) -> tuple[str, str]:
+    """Context-sensitive key hint and its color role."""
+    if state.filtering:
+        return f" filter: /{state.query}▌   Enter done · Esc clear · ↑↓ move ", "muted"
+    if state.running:
+        return " running… · Ctrl-C stop ", "warn"
+    if state._in_output():
+        return " preview output · Esc/q back to list · PgUp/PgDn scroll ", "muted"
+    if state.status:
+        return f" {state.status} ", "warn"
+    entry = state.current
+    parts: list[str] = []
+    if state.scope:
+        parts.append("← back")
+    parts.append("↑↓ navigate")
+    parts.append("/ filter")
+    if entry is not None and entry.has_children:
+        parts.append("⏎ open subcommands")
+    elif entry is not None and entry.path in CAPTURED_SAFE:
+        parts.append("⏎ run here")
+    elif entry is not None:
+        parts.append("⏎ run in terminal")
+    parts.append("e terminal")
+    parts.append("Tab pane")
+    parts.append("? help")
+    parts.append("q quit")
+    return " " + " · ".join(parts) + " ", "muted"
 
 
 def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: str) -> None:
@@ -696,10 +834,13 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         _add(win, header.y, cols - right_w, right, _attr("muted"), right_w)
 
     # Sidebar
-    _add(win, sidebar.y, sidebar.x + 1, "COMMANDS", _attr("muted"), sidebar.w - 1)
+    crumb = " > ".join(("oooconf", *state.scope)) if state.scope else "COMMANDS"
     shown = state.filtered
-    count = f"{len(shown)}/{len(state.entries)}"
-    _add(win, sidebar.y, sidebar.x + max(0, sidebar.w - display_width(count) - 2), count, _attr("muted"))
+    count = f"{len(shown)}/{len(state.visible_entries)}"
+    count_w = display_width(count)
+    crumb_w = max(1, sidebar.w - count_w - 3)
+    _add(win, sidebar.y, sidebar.x + 1, crumb, _attr("muted"), crumb_w)
+    _add(win, sidebar.y, sidebar.x + max(0, sidebar.w - count_w - 2), count, _attr("muted"))
     row_y = sidebar.y + 1
     if state.query or state.filtering:
         prompt = f"/{state.query}" + ("▌" if state.filtering else "")
@@ -727,8 +868,12 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         selected = idx == state.cursor and state.focus == "list"
         dim = not entry_applicable(entry, state.platforms)
         marker = "▸ " if idx == state.cursor else "  "
-        suffix = "" if not dim else f" ·{entry.platforms[0]}"
-        text = f"{marker}{cli_ui.cmd_icon(entry.name)} {entry.name}{suffix}"
+        suffix = ""
+        if entry.has_children:
+            suffix += f" >{len(entry.children)}"
+        if dim:
+            suffix += f" ·{entry.platforms[0]}"
+        text = f"{marker}{cli_ui.cmd_icon(entry.path[0])} {entry.name}{suffix}"
         if selected:
             _add(win, y, sidebar.x, _pad(" " + text, sidebar.w), _attr("selected"), sidebar.w)
         else:
@@ -750,15 +895,8 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
             _draw_preview(win, state, current, spec, repo_root, platform, px, preview.y, pw, preview.h)
 
     # Footer
-    if state.filtering:
-        hint = f" filter: /{state.query}▌   Enter done · Esc clear · ↑↓ move "
-    elif state.running:
-        hint = " running… · Ctrl-C stop "
-    elif state.status:
-        hint = f" {state.status} "
-    else:
-        hint = " ↑↓ navigate · / filter · ⏎ run · e terminal · Tab pane · ? help · q quit "
-    _add(win, footer.y, 0, _pad(hint, cols), _attr("muted"), cols)
+    hint, hint_role = _footer_hint(state)
+    _add(win, footer.y, 0, _pad(hint, cols), _attr(hint_role), cols)
 
     if state.show_help:
         _draw_modal(win, cols, rows, list(HELP_LINES), 72)
@@ -768,14 +906,14 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
             cols,
             rows,
             [
-                (f"Run {state.pending.name}?", "title"),
+                (f"Run oooconf {state.pending.full_name}?", "title"),
                 ("", "blank"),
-                ("This changes files or state and will run in", "plain"),
-                ("your terminal (prompts included).", "plain"),
+                ("This may change files or state and runs in", "plain"),
+                ("your terminal, with its own prompts.", "plain"),
                 ("", "blank"),
                 ("  y / Enter   run      n / Esc   cancel", "warn"),
             ],
-            52,
+            58,
         )
     win.refresh()
 
@@ -917,6 +1055,14 @@ def _run_captured(win, state: AppState, argv: list[str], name: str, ctx: _Ctx) -
     return result
 
 
+def _iter_entries(entries: Sequence[Entry]) -> list[Entry]:
+    flat: list[Entry] = []
+    for entry in entries:
+        flat.append(entry)
+        flat.extend(_iter_entries(entry.children))
+    return flat
+
+
 @dataclass
 class _Ctx:
     spec: CliSpec
@@ -950,13 +1096,13 @@ def _curses_main(stdscr: Any, ctx: _Ctx, state: AppState) -> int:
         action = state.handle_key(key, page=max(1, (rows - 4) // 2))
         entry = state.current
         if entry is not None and action == "run_external":
-            argv = build_command_argv(entry.name, ctx.repo_root, map_platform(ctx.platform))
-            raise _ExternalRun(argv, entry.name)
+            argv = build_command_argv(entry.path, ctx.repo_root, map_platform(ctx.platform))
+            raise _ExternalRun(argv, entry.full_name)
         if action == "quit":
             return 0
         if entry is not None and action == "run_captured":
-            argv = build_command_argv(entry.name, ctx.repo_root, map_platform(ctx.platform))
-            _run_captured(stdscr, state, argv, entry.name, ctx)
+            argv = build_command_argv(entry.path, ctx.repo_root, map_platform(ctx.platform))
+            _run_captured(stdscr, state, argv, entry.full_name, ctx)
         draw(stdscr, state, ctx.spec, ctx.repo_root, ctx.platform)
 
 
@@ -970,13 +1116,25 @@ def run_tui(spec: CliSpec, repo_root: Path, platform: str) -> int:
     entries = build_entries(spec)
     state = AppState(entries=entries)
     ctx = _Ctx(spec=spec, repo_root=repo_root, platform=platform)
-    try:
-        return curses.wrapper(lambda s: _curses_main(s, ctx, state))
-    except _ExternalRun as external:
-        print(f"▸ oooconf {external.name}  (in terminal — TUI closed)")
-        env = {**os.environ, "OOOCONF_TUI_INNER": "1"}
-        completed = subprocess.run(external.argv, env=env, check=False)
-        return int(completed.returncode)
+    while True:
+        try:
+            return curses.wrapper(lambda s: _curses_main(s, ctx, state))
+        except _ExternalRun as external:
+            print(f"\n▸ oooconf {external.name}  (in your terminal)\n")
+            env = {**os.environ, "OOOCONF_TUI_INNER": "1"}
+            completed = subprocess.run(external.argv, env=env, check=False)
+            state.status = f"oooconf {external.name} finished (exit {completed.returncode})"
+            if not sys.stdin.isatty():
+                return int(completed.returncode)
+            try:
+                input("\nPress Enter to return to the TUI (Ctrl-C to exit)… ")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return int(completed.returncode)
+            state.output.clear()
+            state.output_code = None
+            state.focus = "list"
+            continue
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -992,8 +1150,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     spec = load_cli_spec(spec_path)
     if args.list:
-        for entry in build_entries(spec):
-            print(f"{entry.group}\t{entry.name}\t{entry.description}")
+        for entry in _iter_entries(build_entries(spec)):
+            print(f"{entry.group}\t{entry.full_name}\t{entry.description}")
         return 0
     if os.environ.get("OOOCONF_TUI_INNER") == "1":
         print("oooconf tui: already inside the TUI — pick a command instead.", file=sys.stderr)

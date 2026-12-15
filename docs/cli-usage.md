@@ -69,17 +69,22 @@ The default window-manager and bar choices are stored in ignored local shell ove
 by group, with fuzzy filtering (`/`), a live help preview, and keyboard flow:
 
 - `↑`/`↓` or `j`/`k` move, `PgUp`/`PgDn` page, `g`/`G` jump to top/bottom
+- `Enter` or `→` opens a command's subcommands (`agents`, `secrets`,
+  `snapshot`, `shell`, `wm`, `fleet`); `←`/`h`/`Backspace` returns to the
+  parent list with the cursor on the child you came from
 - `Tab` focuses the preview pane; `?` shows the key help overlay; `q` quits
-- `Enter` runs the selected command: read-only commands (`doctor`, `status`,
-  `plan`, `dry-run`, `version`) stream output into the pane with a spinner
-  (Ctrl-C stops the run); mutating commands ask for confirmation, then run
-  in your terminal so their own prompts and pickers keep working
+- `Enter` on a leaf runs it: read-only commands (such as `doctor`, `status`,
+  `plan`, `dry-run`, `version`, `agents mcp status`, `secrets list`,
+  `wm bar status`) stream output into the pane with a spinner (Ctrl-C stops
+  the run); mutating commands ask for confirmation, then run in your
+  terminal so their own prompts and pickers keep working; the TUI returns
+  after you press Enter at the prompt
 - `e` runs the selected command in the terminal immediately
 
 The dashboard follows `OOOCONF_THEME` and the usual UI overrides
 (`OOOCONF_ASCII=1`, `NO_COLOR`). Without an interactive terminal it prints a
 hint and exits non-zero; `oooconf tui --list` prints plain tab-separated
-rows (group, command, description) for scripts.
+rows (group, full command path, description) for scripts.
 
 ## Unattended runs
 
