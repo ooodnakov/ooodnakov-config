@@ -17,6 +17,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.cli.profile_manager import ProfileError, resolve_profile  # noqa: E402
 from scripts.cli.read_optional_deps import load_deps, normalized_deps  # noqa: E402
+from scripts.lib import sync_authorized_keys  # noqa: E402
 from scripts.link_manager import get_all_links, get_platform  # noqa: E402
 
 SCHEMA_VERSION = 2
@@ -405,49 +406,88 @@ def build_plan(
                 summary="Ensure the managed SSH include",
                 rollback="remove only the managed include line",
             ),
-            Operation(
-                id="command:fonts",
-                kind="command",
-                platform=platform,
-                profile=None,
-                source=str(repo_root / "fonts/meslo"),
-                target=None,
-                requires_elevation=False,
-                requires_network=False,
-                preconditions=("bundled font directory exists",),
-                postconditions=("bundled fonts are installed in user font storage",),
-                summary="Install bundled fonts",
-                rollback="remove only font files installed by oooconf",
-            ),
-            Operation(
-                id="command:completions",
-                kind="command",
-                platform=platform,
-                profile=None,
-                source=None,
-                target=None,
-                requires_elevation=False,
-                requires_network=False,
-                preconditions=("completion generators are available",),
-                postconditions=("managed completion files match their generators",),
-                summary="Generate managed shell completions",
-                rollback="restore generated files from the repository checkout",
-            ),
-            Operation(
-                id="command:editor-plugins",
-                kind="command",
-                platform=platform,
-                profile=None,
-                source=None,
-                target=None,
-                requires_elevation=False,
-                requires_network=True,
-                preconditions=("Neovim is available or the step can be skipped",),
-                postconditions=("configured editor plugins are synchronized when Neovim is available",),
-                summary="Synchronize managed editor plugins",
-                rollback="unavailable: plugin-manager state is external runtime data",
-            ),
         ]
+        authorized_keys_source = sync_authorized_keys.resolve_authorized_keys_source(repo_root)
+        if authorized_keys_source is not None:
+            for key_target in sync_authorized_keys.resolve_targets(platform=platform):
+                op_id = (
+                    "render:ssh-admin-authorized-keys"
+                    if key_target.kind == "windows-admin"
+                    else "render:ssh-authorized-keys"
+                )
+                final_operations.append(
+                    Operation(
+                        id=op_id,
+                        kind="render",
+                        platform=platform,
+                        profile=None,
+                        source=str(authorized_keys_source),
+                        target=str(key_target.path),
+                        requires_elevation=key_target.requires_elevation,
+                        requires_network=False,
+                        preconditions=(
+                            "private overlay ssh/authorized_keys exists and contains valid public keys",
+                            "elevated Administrator shell is available"
+                            if key_target.requires_elevation
+                            else "target authorized_keys file is absent or writable",
+                        ),
+                        postconditions=(
+                            "managed authorized_keys block matches private overlay while preserving external keys",
+                        ),
+                        summary=(
+                            "Sync Windows administrators_authorized_keys from private overlay"
+                            if key_target.kind == "windows-admin"
+                            else "Sync SSH authorized_keys from private overlay"
+                        ),
+                        rollback="remove only the managed oooconf authorized_keys block",
+                    )
+                )
+        final_operations.extend(
+            [
+                Operation(
+                    id="command:fonts",
+                    kind="command",
+                    platform=platform,
+                    profile=None,
+                    source=str(repo_root / "fonts/meslo"),
+                    target=None,
+                    requires_elevation=False,
+                    requires_network=False,
+                    preconditions=("bundled font directory exists",),
+                    postconditions=("bundled fonts are installed in user font storage",),
+                    summary="Install bundled fonts",
+                    rollback="remove only font files installed by oooconf",
+                ),
+                Operation(
+                    id="command:completions",
+                    kind="command",
+                    platform=platform,
+                    profile=None,
+                    source=None,
+                    target=None,
+                    requires_elevation=False,
+                    requires_network=False,
+                    preconditions=("completion generators are available",),
+                    postconditions=("managed completion files match their generators",),
+                    summary="Generate managed shell completions",
+                    rollback="restore generated files from the repository checkout",
+                ),
+                Operation(
+                    id="command:editor-plugins",
+                    kind="command",
+                    platform=platform,
+                    profile=None,
+                    source=None,
+                    target=None,
+                    requires_elevation=False,
+                    requires_network=True,
+                    preconditions=("Neovim is available or the step can be skipped",),
+                    postconditions=("configured editor plugins are synchronized when Neovim is available",),
+                    summary="Synchronize managed editor plugins",
+                    rollback="unavailable: plugin-manager state is external runtime data",
+                ),
+            ]
+        )
         operations = directory_operations + dependency_operations + lifecycle_operations + operations + final_operations
 
     if profile:

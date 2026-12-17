@@ -59,6 +59,7 @@ function Invoke-Install {
     if (Add-SshInclude) {
         Add-ToolSummary "ssh include: ensured"
     }
+    Sync-SshAuthorizedKeys | Out-Null
 
     Step-Progress -Status "Generating completion files and platform integrations"
     Generate-TrackedCompletions

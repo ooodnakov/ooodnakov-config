@@ -360,6 +360,7 @@ if [ "${OOODNAKOV_MINIMAL:-0}" != 1 ]; then
   generate_tracked_completions || true
 fi
 ensure_ssh_include || true
+sync_ssh_authorized_keys || true
 if [ "${OOODNAKOV_MINIMAL:-0}" != 1 ]; then
   install_fonts
 fi

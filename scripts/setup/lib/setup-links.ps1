@@ -251,6 +251,42 @@ function Add-SshInclude {
     })
 }
 
+function Sync-SshAuthorizedKeys {
+    $syncScript = Join-Path $RepoRoot "scripts/lib/sync_authorized_keys.py"
+    if (-not (Test-Path -LiteralPath $syncScript)) {
+        return $false
+    }
+
+    $scriptArgs = @("--repo-root", "$RepoRoot")
+    if ($DryRun) {
+        $scriptArgs += "--dry-run"
+    }
+
+    $output = Run-Python -ScriptPath $syncScript -ScriptArgs $scriptArgs
+    $exitCode = $LASTEXITCODE
+    $outputLines = @($output | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    foreach ($line in $outputLines) {
+        Write-Output $line
+    }
+
+    if ($exitCode -ne 0) {
+        $script:Failures.Add("Synchronizing SSH authorized_keys") | Out-Null
+        Add-ToolSummary "ssh authorized_keys: failed"
+        return $false
+    }
+
+    if ($outputLines.Count -gt 0) {
+        if ($DryRun) {
+            Add-ToolSummary "ssh authorized_keys: preview"
+        } else {
+            Add-ToolSummary "ssh authorized_keys: synced"
+        }
+        return $true
+    }
+
+    return $false
+}
+
 function Ensure-UserPathContains {
     param(
         [Parameter(Mandatory = $true)]

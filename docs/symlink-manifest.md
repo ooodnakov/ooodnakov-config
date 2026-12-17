@@ -338,6 +338,14 @@ Overlay targets must live outside the public repository tree (for example `{HOME
 
 During `oooconf update`, if a private overlay git checkout has a configured upstream tracking branch, setup pulls it with `--ff-only` (warning only if unreachable).
 
+### SSH `authorized_keys` sync
+
+If `<private_root>/ssh/authorized_keys` exists and contains valid OpenSSH public keys, `oooconf install` and `oooconf update` run `scripts/lib/sync_authorized_keys.py` alongside the SSH include step:
+
+- Writes a managed marker block (`# --- oooconf:authorized_keys:start ---` / `# --- oooconf:authorized_keys:end ---`) into the real target file (never a symlink), preserving any machine-local or provider keys outside the block and revoking keys removed from the private overlay list.
+- Always syncs `{HOME}/.ssh/authorized_keys` (atomic UTF-8 LF write, `0700`/`0600` permissions on Unix).
+- On Windows, when `%ProgramData%\ssh` exists, also syncs `%ProgramData%\ssh\administrators_authorized_keys` and applies strict OpenSSH ACLs via locale-independent SIDs (`*S-1-5-18:F`, `*S-1-5-32-544:F`, inheritance disabled). When `oooconf install` or `oooconf update` runs from a non-elevated shell, the user file still syncs and the admin file is skipped with a warning rather than failing the run.
+
 ## How to Add a New Config Folder
 
 1. Create the directory inside `home/.config/` (or `home/.local/` or `home/.glzr/` as appropriate)

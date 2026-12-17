@@ -286,6 +286,34 @@ ensure_ssh_include() {
   }
 }
 
+sync_ssh_authorized_keys() {
+  local script
+  script="$REPO_ROOT/scripts/lib/sync_authorized_keys.py"
+  [ -f "$script" ] || return 0
+
+  local -a args=(--repo-root "$REPO_ROOT")
+  if [ "$DRY_RUN" -eq 1 ]; then
+    args+=(--dry-run)
+  fi
+
+  local output
+  if ! output="$(run_python "$script" "${args[@]}")"; then
+    [ -n "$output" ] && printf '%s\n' "$output"
+    TOOL_SUMMARY+=("ssh authorized_keys: failed")
+    record_failure "Synchronizing SSH authorized_keys"
+    return 1
+  fi
+
+  if [ -n "$output" ]; then
+    printf '%s\n' "$output"
+    if [ "$DRY_RUN" -eq 1 ]; then
+      TOOL_SUMMARY+=("ssh authorized_keys: preview")
+    else
+      TOOL_SUMMARY+=("ssh authorized_keys: synced")
+    fi
+  fi
+}
+
 install_fonts() {
   local source_dir
   source_dir="$REPO_ROOT/fonts/meslo"
