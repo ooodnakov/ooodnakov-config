@@ -1312,3 +1312,93 @@ def test_curses_main_run_tui_and_main_error_paths(
     monkeypatch.setattr(tui_app, "run_tui", MagicMock(side_effect=RuntimeError("curses failed")))
     assert tui_app.main(["--repo-root", str(ROOT)]) == 2
     assert "could not open" in capsys.readouterr().err
+
+
+def test_all_commands_values_extra_subcommands_and_required_args(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OOOCONF_COLOR", "never")
+    monkeypatch.setenv("OOOCONF_ASCII", "1")
+    spec = _spec()
+    entries = tui_app.build_entries(spec)
+    by_name = {e.name: e for e in entries}
+
+    # Value-based commands expand into navigable child entries.
+    assert [c.name for c in by_name["delta"].children] == ["inject", "status", "remove"]
+    assert "catppuccin" in [c.name for c in by_name["color"].children]
+    assert "status" in [c.name for c in by_name["color"].children]
+    shell_prompt = next(c for c in by_name["shell"].children if c.name == "prompt")
+    assert [c.name for c in shell_prompt.children] == ["p10k", "ohmyposh", "status"]
+    agents_install = next(c for c in by_name["agents"].children if c.name == "install")
+    assert "codex" in [c.name for c in agents_install.children]
+
+    # Extra documented subcommands (wm komorebi, wm bar zebar-config, komorebi) expand cleanly.
+    wm_kom = next(c for c in by_name["wm"].children if c.name == "komorebi")
+    assert [c.name for c in wm_kom.children] == ["status", "start", "stop", "reload"]
+    wm_bar = next(c for c in by_name["wm"].children if c.name == "bar")
+    zebar_cfg = next(c for c in wm_bar.children if c.name == "zebar-config")
+    assert [c.name for c in zebar_cfg.children] == ["status", "list", "set"]
+    assert [c.name for c in by_name["komorebi"].children] == ["status", "start", "stop", "reload"]
+
+    # Read-only value/extra leaves are captured-safe.
+    for safe_path in [
+        ("color", "status"),
+        ("color", "list"),
+        ("delta", "status"),
+        ("shell", "prompt", "status"),
+        ("shell", "auto-uv-env", "status"),
+        ("wm", "komorebi", "status"),
+        ("wm", "bar", "zebar-config", "list"),
+        ("komorebi", "status"),
+    ]:
+        assert tui_app.is_captured_safe(safe_path) is True, safe_path
+    assert tui_app.is_captured_safe(("agents", "install", "codex"), ("--check",)) is True
+
+    # Every single node in the entire command tree renders a valid preview on both platforms.
+    all_nodes = tui_app._iter_entries(entries)
+    assert len(all_nodes) > 130
+    for node in all_nodes:
+        for plat in ("unix", "windows"):
+            lines = tui_app.preview_lines(node, spec, ROOT, plat)
+            assert lines
+            assert node.full_name in lines[0][0]
+            assert any("Usage:" in text for text, _role in lines)
+
+    # Required-arg commands open args modal on Enter with smart prefill and validation.
+    state = tui_app.AppState(entries=entries, platforms=("linux",))
+    state.cursor = [e.name for e in state.visible_entries].index("rollback")
+    assert state.handle_key("ENTER") == "none"
+    assert state.editing_args is True
+    assert state.args_text == "--last"
+    assert state.args_required is True
+    assert state.handle_key("ENTER") == "confirm"
+    assert state.pending is not None
+    assert state.pending_args == ("--last",)
+    state.handle_key("n")
+
+    # Fleet sync prefills `--all --dry-run` and runs captured on Enter!
+    state.cursor = [e.name for e in state.visible_entries].index("fleet")
+    state.handle_key("ENTER")
+    assert state.scope == ("fleet",)
+    assert state.handle_key("ENTER") == "none"
+    assert state.editing_args is True
+    assert state.args_text == "--all --dry-run"
+    assert state.handle_key("ENTER") == "run_captured"
+    assert state.run_args == ("--all", "--dry-run")
+
+    # Empty required arg shows inline error and keeps modal open.
+    state.go_up()
+    state.cursor = [e.name for e in state.visible_entries].index("snapshot")
+    state.handle_key("ENTER")
+    state.cursor = [e.name for e in state.visible_entries].index("inspect")
+    assert "enter args" in tui_app._footer_hint(state)[0]
+    state.handle_key("ENTER")
+    assert state.editing_args is True
+    assert state.args_text == ""
+    assert state.handle_key("ENTER") == "none"
+    assert state.editing_args is True
+    assert "requires arguments" in state.args_error
+    # Draw modal with args_hint to verify rendering.
+    win = _FakeWin(rows=24, cols=90)
+    tui_app.draw(win, state, spec, ROOT, "unix")
+    modal_rendered = "\n".join(t for _y, _x, t in win.writes)
+    assert "Usage hint:" in modal_rendered
+    assert "requires arguments" in modal_rendered

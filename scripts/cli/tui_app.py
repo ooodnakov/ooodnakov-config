@@ -87,10 +87,60 @@ CAPTURED_SAFE: frozenset[tuple[str, ...]] = frozenset(
         ("secrets", "ls"),
         ("secrets", "status"),
         ("shell", "status"),
+        ("color", "status"),
+        ("color", "list"),
+        ("delta", "status"),
         ("wm", "status"),
         ("wm", "bar", "status"),
+        ("wm", "bar", "zebar-config", "status"),
+        ("wm", "bar", "zebar-config", "list"),
+        ("wm", "komorebi", "status"),
+        ("komorebi", "status"),
     }
 )
+# Commands that require arguments/flags to succeed; Enter opens the args modal
+# with a smart prefill (optional) and placeholder syntax hint.
+_REQUIRED_ARGS_PROMPTS: dict[tuple[str, ...], tuple[str, str]] = {
+    ("rollback",): ("--last", "--last (roll back the latest eligible transaction)"),
+    ("snapshot", "inspect"): ("", "<snapshot.toml> [--format text|json]"),
+    ("snapshot", "apply"): ("", "<snapshot.toml>"),
+    ("secrets", "add"): ("", "<KEY> <VALUE or bw://item/...>"),
+    ("secrets", "remove"): ("", "<KEY>"),
+    ("secrets", "rm"): ("", "<KEY>"),
+    ("secrets", "del"): ("", "<KEY>"),
+    ("agents", "mcp", "add"): ("--name ", "--name <server> --json '<json>' [--preview] [--sync-now]"),
+    ("agents", "provider", "sync"): ("minimax --check", "<provider> [--check] [--dry-run] [--region global|china]"),
+    ("agents", "skills", "add"): ("", "<source> [--sync-now] [--check]"),
+    ("fleet", "sync"): ("--all --dry-run", "[HOST...] [--all] [--dry-run] [--resolve] [--jobs N]"),
+    ("wm", "bar", "zebar-config", "set"): ("", "<config-name>"),
+}
+# Documented subcommand branches dispatched by ooodnakov.sh/.ps1 whose nested leaves
+# are not expanded as [subcommands] in oooconf-cli-spec.toml.
+_EXTRA_SUBCOMMANDS: dict[tuple[str, ...], tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...]] = {
+    ("komorebi",): (
+        ("status", "show whether komorebi is running", ()),
+        ("start", "start komorebi", ()),
+        ("stop", "stop komorebi", ()),
+        ("reload", "restart komorebi when running", ()),
+    ),
+    ("wm", "komorebi"): (
+        ("status", "show whether komorebi is running", ()),
+        ("start", "start komorebi (pass --bar to include bar)", ()),
+        ("stop", "stop komorebi (pass --bar to include bar)", ()),
+        ("reload", "restart komorebi when running", ()),
+    ),
+    ("wm", "bar"): (
+        (
+            "zebar-config",
+            "manage zebar bar configurations (status, list, set)",
+            (
+                ("status", "show active zebar configuration"),
+                ("list", "list available zebar configurations"),
+                ("set", "set active zebar configuration"),
+            ),
+        ),
+    ),
+}
 # Mutating commands that become read-only when invoked with --dry-run or --check.
 _DRY_RUN_CAPTURED_PATHS: frozenset[tuple[str, ...]] = frozenset(
     {
@@ -141,6 +191,7 @@ class Entry:
     children: tuple[Entry, ...] = ()
     options: tuple[str, ...] = ()
     values: tuple[str, ...] = ()
+    is_value: bool = False
 
     @property
     def name(self) -> str:
@@ -202,6 +253,10 @@ def is_captured_safe(path: tuple[str, ...], extra_args: Sequence[str] = ()) -> b
         return True
     if len(path) == 2 and path[0] == "shell" and args == ("status",):
         return True
+    if len(path) == 3 and path[0] == "shell" and path[2] == "status":
+        return True
+    if path[:2] == ("agents", "install") and any(flag in {"--dry-run", "-n", "--check"} for flag in args):
+        return True
     return path in _DRY_RUN_CAPTURED_PATHS and any(flag in {"--dry-run", "-n", "--check"} for flag in args)
 
 
@@ -218,18 +273,59 @@ def find_command_node(spec: CliSpec, path: Sequence[str]) -> Command | None:
 
 
 def _build_entry(path: tuple[str, ...], cmd: Command, group: str) -> Entry:
-    children = tuple(
+    child_list: list[Entry] = [
         _build_entry((*path, sub_name), sub_cmd, group)
         for sub_name, sub_cmd in cmd.subcommands.items()
         if sub_cmd.alias_for is None
-    )
+    ]
+    existing_names = {child.name for child in child_list}
+    if path in _EXTRA_SUBCOMMANDS:
+        for extra_name, extra_desc, nested in _EXTRA_SUBCOMMANDS[path]:
+            if extra_name in existing_names:
+                continue
+            nested_children = tuple(
+                Entry(
+                    path=(*path, extra_name, sub_name),
+                    description=sub_desc,
+                    handler_id=f"{cmd.handler_id}.{extra_name}.{sub_name}",
+                    platforms=cmd.platforms,
+                    group=group,
+                )
+                for sub_name, sub_desc in nested
+            )
+            child_list.append(
+                Entry(
+                    path=(*path, extra_name),
+                    description=extra_desc,
+                    handler_id=f"{cmd.handler_id}.{extra_name}",
+                    platforms=cmd.platforms,
+                    group=group,
+                    children=nested_children,
+                    options=("--bar",) if path == ("wm", "komorebi") and extra_name in {"start", "stop"} else (),
+                )
+            )
+            existing_names.add(extra_name)
+    if not child_list and cmd.values:
+        parent_opts = tuple(cmd.options.keys())
+        for val_name, val_desc in cmd.values.items():
+            child_list.append(
+                Entry(
+                    path=(*path, val_name),
+                    description=val_desc,
+                    handler_id=f"{cmd.handler_id}.{val_name}",
+                    platforms=cmd.platforms,
+                    group=group,
+                    options=parent_opts,
+                    is_value=True,
+                )
+            )
     return Entry(
         path=path,
         description=cmd.description,
         handler_id=cmd.handler_id,
         platforms=cmd.platforms,
         group=group,
-        children=children,
+        children=tuple(child_list),
         options=tuple(cmd.options.keys()),
         values=tuple(cmd.values.keys()),
     )
@@ -476,6 +572,8 @@ class AppState:
     args_text: str = ""
     args_entry: Entry | None = None
     args_error: str = ""
+    args_hint: str = ""
+    args_required: bool = False
     theme: str | None = None
     show_help: bool = False
     status: str = ""
@@ -573,7 +671,14 @@ class AppState:
         self.pending_args = args_tuple
         return "confirm"
 
-    def _open_args_modal(self, entry: Entry) -> None:
+    def _open_args_modal(
+        self,
+        entry: Entry,
+        *,
+        prefill: str = "",
+        hint: str = "",
+        required: bool = False,
+    ) -> None:
         if not entry_applicable(entry, self.platforms):
             self.status = f"{entry.full_name} is not available on this platform"
             return
@@ -582,8 +687,10 @@ class AppState:
             return
         self.editing_args = True
         self.args_entry = entry
-        self.args_text = ""
+        self.args_text = prefill
         self.args_error = ""
+        self.args_hint = hint
+        self.args_required = required
 
     def _handle_args_key(self, key: str) -> str:
         entry = self.args_entry
@@ -595,6 +702,8 @@ class AppState:
             self.args_entry = None
             self.args_text = ""
             self.args_error = ""
+            self.args_hint = ""
+            self.args_required = False
             return "none"
         if key == "BACKSPACE":
             self.args_text = self.args_text[:-1]
@@ -610,10 +719,15 @@ class AppState:
             except ValueError as exc:
                 self.args_error = str(exc)
                 return "none"
+            if self.args_required and not parsed:
+                self.args_error = f"requires arguments: {self.args_hint or '<args>'}"
+                return "none"
             self.editing_args = False
             self.args_entry = None
             self.args_text = ""
             self.args_error = ""
+            self.args_hint = ""
+            self.args_required = False
             return self._decide_run(entry, external=False, extra_args=parsed)
         if len(key) == 1 and key.isprintable():
             self.args_text += key
@@ -742,7 +856,8 @@ class AppState:
         elif key in {"a", "A"} and self.focus != "output":
             entry = self.current
             if entry is not None:
-                self._open_args_modal(entry)
+                prefill, hint = _REQUIRED_ARGS_PROMPTS.get(entry.path, ("", ""))
+                self._open_args_modal(entry, prefill=prefill, hint=hint, required=False)
         elif key in {"r", "R"} and self._in_output() and self.last_run_path:
             return "rerun_captured"
         elif key in {"f", "F"} and self.focus == "output":
@@ -755,6 +870,10 @@ class AppState:
             elif entry is not None:
                 if entry.has_children:
                     self.enter_scope(entry)
+                    return "none"
+                if entry.path in _REQUIRED_ARGS_PROMPTS:
+                    prefill, hint = _REQUIRED_ARGS_PROMPTS[entry.path]
+                    self._open_args_modal(entry, prefill=prefill, hint=hint, required=True)
                     return "none"
                 return self._decide_run(entry, external=False)
         elif key in {"e", "E"}:
@@ -937,6 +1056,13 @@ def _subcommand_icon(entry: Entry) -> str:
         "provider": "cloud",
         "rtk": "bolt",
         "bar": "bars",
+        "zebar-config": "bars",
+        "zebar": "bars",
+        "yabs": "bars",
+        "sketchybar": "bars",
+        "glazewm": "pane",
+        "aerospace": "pane",
+        "omniwm": "pane",
         "sync": "refresh",
         "reload": "refresh",
         "detect": "search",
@@ -945,6 +1071,7 @@ def _subcommand_icon(entry: Entry) -> str:
         "ls": "list",
         "view": "eye",
         "add": "plus",
+        "inject": "plus",
         "remove": "trash",
         "rm": "trash",
         "del": "trash",
@@ -953,16 +1080,46 @@ def _subcommand_icon(entry: Entry) -> str:
         "logout": "sign_out",
         "export": "upload",
         "apply": "check",
+        "enabled": "check",
+        "disabled": "ban",
         "start": "play",
         "stop": "stop",
         "set": "sliders",
         "init": "sliders",
+        "dark": "theme",
+        "light": "theme",
+        "default": "theme",
+        "catppuccin": "theme",
+        "gruvbox": "theme",
+        "nord": "theme",
+        "tokyonight": "theme",
+        "noctalia": "theme",
         "prompt": "terminal",
         "prompt-style": "terminal",
+        "p10k": "terminal",
+        "ohmyposh": "terminal",
+        "verbose": "sliders",
+        "concise": "sliders",
+        "plain": "sliders",
+        "forgit": "sliders",
+        "silent": "sliders",
+        "suggest": "sliders",
+        "help": "help",
+        "existing": "sliders",
+        "quiet": "sliders",
         "typo-handling": "terminal",
         "psfzf-tab": "terminal",
         "poshgit": "terminal",
         "auto-uv-env": "terminal",
+        "codex": "terminal",
+        "claude": "terminal",
+        "qwen": "terminal",
+        "cursor-agent": "terminal",
+        "opencode": "terminal",
+        "aider": "terminal",
+        "pi": "terminal",
+        "omp": "terminal",
+        "command-code": "terminal",
     }
     if name in glyph_map:
         return _glyph(glyph_map[name])
@@ -972,11 +1129,15 @@ def _subcommand_icon(entry: Entry) -> str:
 def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -> list[tuple[str, str]]:
     """(text, role) lines for the preview pane: identity, badges, help body."""
     applicable = entry_applicable(entry, _entry_platforms(platform))
+    safe_leaf = is_captured_safe(entry.path)
+    needs_args = entry.path in _REQUIRED_ARGS_PROMPTS
     if not applicable:
         mode_tag = f"{_icon_prefix('ban')}unavailable"
     elif entry.has_children:
         mode_tag = f"{_icon_prefix('folder_open')}group ({len(entry.children)})"
-    elif entry.path in CAPTURED_SAFE:
+    elif needs_args:
+        mode_tag = f"{_icon_prefix('sliders')}args required"
+    elif safe_leaf:
         mode_tag = f"{_icon_prefix('check')}read-only"
     else:
         mode_tag = f"{_icon_prefix('bolt')}mutating"
@@ -1008,7 +1169,16 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
                 "hint",
             )
         )
-    elif entry.path in CAPTURED_SAFE:
+    elif needs_args:
+        _prefill, arg_hint = _REQUIRED_ARGS_PROMPTS[entry.path]
+        lines.append((f"{_icon_prefix('sliders')}Required arguments: {arg_hint}", "info"))
+        lines.append(
+            (
+                f"{_icon_prefix('enter')}Enter opens arguments prompt · {_icon_prefix('terminal')}e runs in the terminal",
+                "hint",
+            )
+        )
+    elif safe_leaf:
         lines.append(
             (
                 f"{_icon_prefix('enter')}Enter runs here and shows output · {_icon_prefix('sliders')}a args · "
@@ -1033,6 +1203,30 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
         node = find_command_node(spec, entry.path)
         if node is not None:
             body = _render_spec_fallback(entry.full_name, node)
+            used_fallback = True
+        elif entry.is_value and len(entry.path) >= 2:
+            parent_node = find_command_node(spec, entry.path[:-1])
+            parts = [f"Usage: oooconf {entry.full_name}" + (" [options]" if entry.options else "")]
+            if parent_node is not None and parent_node.description:
+                parts.extend(["", f"Parent command: {parent_node.description}"])
+            if parent_node is not None and parent_node.options:
+                parts.append("Options:")
+                for opt, desc in parent_node.options.items():
+                    parts.append(f"  {opt:<18} {desc}")
+            body = "\n".join(parts)
+            used_fallback = True
+        else:
+            parts = [f"Usage: oooconf {entry.full_name}" + (" [options]" if entry.options else "")]
+            if entry.children:
+                parts[0] += f" <{'|'.join(c.name for c in entry.children)}>"
+                parts.append("Subcommands:")
+                for child in entry.children:
+                    parts.append(f"  {child.name:<18} {child.description}")
+            if entry.options:
+                parts.append("Options:")
+                for opt in entry.options:
+                    parts.append(f"  {opt}")
+            body = "\n".join(parts)
             used_fallback = True
     body_lines = _strip_rendered_header(strip_ansi(body).splitlines())
     if used_fallback:
@@ -1608,7 +1802,9 @@ def _footer_hint(state: AppState, max_width: int | None = None) -> tuple[str, st
     parts.append((f"{g['search']} filter", 4))
     if entry is not None and entry.has_children:
         parts.append((f"{g['enter']} open subcommands", 5))
-    elif entry is not None and entry.path in CAPTURED_SAFE:
+    elif entry is not None and entry.path in _REQUIRED_ARGS_PROMPTS:
+        parts.append((f"{g['enter']} enter args", 5))
+    elif entry is not None and is_captured_safe(entry.path):
         parts.append((f"{g['enter']} run here", 5))
     elif entry is not None:
         parts.append((f"{g['enter']} run in terminal", 5))
@@ -1842,8 +2038,10 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
             ("", "blank"),
             (f"{_glyph('pointer')} {state.args_text}{caret}", "info"),
             ("", "blank"),
-            (f"{_icon_prefix('tag')}Options/values: {chips}", "muted"),
         ]
+        if state.args_hint:
+            modal_lines.append((f"{_icon_prefix('info')}Usage hint: {state.args_hint}", "muted"))
+        modal_lines.append((f"{_icon_prefix('tag')}Options/values: {chips}", "muted"))
         if state.args_error:
             modal_lines.append((f"{_icon_prefix('warn')}{state.args_error}", "fail"))
         else:
@@ -1854,7 +2052,7 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
                     "hint",
                 )
             )
-        _draw_modal(win, cols, rows, modal_lines, 72, title_icon=_icon_prefix("sliders").strip())
+        _draw_modal(win, cols, rows, modal_lines, 74, title_icon=_icon_prefix("sliders").strip())
     if state.pending is not None:
         cmd_line = state.pending.full_name
         if state.pending_args:
@@ -2091,7 +2289,8 @@ def _run_captured(
             state.output_follow = not state.output_follow
     state.status = f"{display_name} finished (exit {state.output_code})"
     with contextlib.suppress(Exception):
-        win.timeout(-1)
+        # Keep non-blocking 100ms timeout so bare ESC lookahead in _read_key never blocks.
+        win.timeout(100)
     return result
 
 
@@ -2113,6 +2312,8 @@ class _Ctx:
 def _curses_main(stdscr: Any, ctx: _Ctx, state: AppState) -> int:
     curses.noecho()
     curses.cbreak()
+    with contextlib.suppress(Exception):
+        curses.set_escdelay(25)
     with contextlib.suppress(Exception):
         curses.curs_set(0)
     stdscr.keypad(True)

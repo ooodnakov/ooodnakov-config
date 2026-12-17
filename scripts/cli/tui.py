@@ -137,6 +137,8 @@ def _curses_select(
     curses.cbreak()
     curses.start_color()
     with contextlib.suppress(Exception):
+        curses.set_escdelay(25)
+    with contextlib.suppress(Exception):
         curses.curs_set(0)
     stdscr.keypad(True)
 
@@ -261,6 +263,8 @@ def _curses_confirm(prompt: str, default: bool) -> bool | None:
     stdscr = curses.initscr()
     curses.noecho()
     curses.cbreak()
+    with contextlib.suppress(Exception):
+        curses.set_escdelay(25)
     with contextlib.suppress(Exception):
         curses.curs_set(0)
     stdscr.keypad(True)
