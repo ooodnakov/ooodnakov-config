@@ -324,6 +324,7 @@ def test_tui_glyph_tables_have_same_keys_and_ascii_fallback() -> None:
         "arrow_up",
         "arrow_down",
         "folder",
+        "folder_open",
         "file",
         "check",
         "warn",
@@ -333,6 +334,7 @@ def test_tui_glyph_tables_have_same_keys_and_ascii_fallback() -> None:
         "keyboard",
         "help",
         "search",
+        "filter",
         "terminal",
         "clock",
         "theme",
@@ -342,6 +344,33 @@ def test_tui_glyph_tables_have_same_keys_and_ascii_fallback() -> None:
         "linux",
         "apple",
         "windows",
+        "list",
+        "eye",
+        "pause",
+        "play",
+        "stop",
+        "refresh",
+        "sliders",
+        "tag",
+        "bolt",
+        "ban",
+        "shield",
+        "plug",
+        "star",
+        "cloud",
+        "sign_in",
+        "unlock",
+        "sign_out",
+        "plus",
+        "trash",
+        "upload",
+        "bars",
+        "sitemap",
+        "lightbulb",
+        "key",
+        "rocket",
+        "stethoscope",
+        "lock",
     }
     assert set(nerd) == set(ascii_glyphs) == expected
     for value in nerd.values():
@@ -356,6 +385,37 @@ def test_tui_glyph_tables_have_same_keys_and_ascii_fallback() -> None:
     assert ascii_glyphs["file"] == "[.]"
     assert ascii_glyphs["enter"] == "Enter"
     assert ascii_glyphs["check"] == "[ok]"
+
+
+def test_every_nerd_glyph_exists_in_bundled_meslo_font() -> None:
+    import struct
+
+    font_path = ROOT / "fonts/meslo/MesloLGSDZNerdFontMono-Regular.ttf"
+    data = font_path.read_bytes()
+    num_tables = struct.unpack(">H", data[4:6])[0]
+    tables = {
+        data[12 + i * 16 : 16 + i * 16].decode("latin1"): struct.unpack(">II", data[20 + i * 16 : 28 + i * 16])
+        for i in range(num_tables)
+    }
+    cmap_off, _cmap_len = tables["cmap"]
+    num_subtables = struct.unpack(">H", data[cmap_off + 2 : cmap_off + 4])[0]
+    sub_offsets = [
+        struct.unpack(">HHI", data[cmap_off + 4 + i * 8 : cmap_off + 12 + i * 8])[2] for i in range(num_subtables)
+    ]
+    fmt12 = next(off for off in sub_offsets if struct.unpack(">H", data[cmap_off + off : cmap_off + off + 2])[0] == 12)
+    n_groups = struct.unpack(">I", data[cmap_off + fmt12 + 12 : cmap_off + fmt12 + 16])[0]
+    codepoints: set[int] = set()
+    for i in range(n_groups):
+        start, end, _ = struct.unpack(">III", data[cmap_off + fmt12 + 16 + i * 12 : cmap_off + fmt12 + 28 + i * 12])
+        codepoints.update(range(start, end + 1))
+
+    missing = {
+        name: hex(ord(ch))
+        for name, value in tui_app._TUI_GLYPHS_NERD.items()
+        for ch in value
+        if ord(ch) not in codepoints
+    }
+    assert missing == {}
 
 
 def test_glyph_and_frame_selection_nerd_vs_ascii(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -524,6 +584,11 @@ def test_draw_nerd_mode_uses_icons_and_rounded_frames(monkeypatch: pytest.Monkey
     assert tui_app._TUI_GLYPHS_NERD["terminal"] in rendered
     assert tui_app._TUI_GLYPHS_NERD["theme"] in rendered
     assert tui_app._TUI_GLYPHS_NERD["clock"] in rendered
+    assert tui_app._TUI_GLYPHS_NERD["folder_open"] in rendered
+    assert tui_app._TUI_GLYPHS_NERD["eye"] in rendered
+    assert tui_app._TUI_GLYPHS_NERD["plug"] in rendered  # semantic icon for `mcp`
+    assert tui_app._TUI_GLYPHS_NERD["sliders"] in rendered  # `a args` icon
+    assert tui_app._TUI_GLYPHS_NERD["windows"] in rendered  # OS badge icon
     preview_hint = next((text for _y, _x, text in win.writes if "opens subcommands" in text), "")
     assert tui_app._TUI_GLYPHS_NERD["enter"] in preview_hint
     assert tui_app._TUI_GLYPHS_NERD["terminal"] in preview_hint
@@ -531,11 +596,36 @@ def test_draw_nerd_mode_uses_icons_and_rounded_frames(monkeypatch: pytest.Monkey
     assert any("╭" in line and "Preview" in line for line in lines)
     assert any("╭" in line and ("COMMANDS" in line or "oooconf" in line) for line in lines)
 
+    # Root view in Nerd mode uses group-specific icons (rocket, stethoscope, lock) and list panel title icon.
+    root_state = tui_app.AppState(entries=tui_app.build_entries(spec), platforms=("windows",))
+    root_win = _FakeWin(rows=30, cols=100)
+    tui_app.draw(root_win, root_state, spec, ROOT, "windows")
+    root_rendered = "\n".join(text for _y, _x, text in root_win.writes)
+    assert tui_app._TUI_GLYPHS_NERD["list"] in root_rendered
+    assert tui_app._TUI_GLYPHS_NERD["rocket"] in root_rendered
+    assert tui_app._TUI_GLYPHS_NERD["stethoscope"] in root_rendered
+    assert tui_app._TUI_GLYPHS_NERD["ban"] in root_rendered  # bootstrap unavailable badge
+    assert tui_app._TUI_GLYPHS_NERD["linux"] in root_rendered
+    assert tui_app._TUI_GLYPHS_NERD["lightbulb"] in root_rendered  # Examples heading icon
+
+    # Help modal in Nerd mode renders rich icon key rows.
     state.show_help = True
     help_win = _FakeWin(rows=30, cols=100)
     tui_app.draw(help_win, state, spec, ROOT, "windows")
     help_rendered = "\n".join(text for _y, _x, text in help_win.writes)
     assert "\uf11c" in help_rendered
+    assert tui_app._TUI_GLYPHS_NERD["shield"] in help_rendered
+
+    # Semantic subcommand fallback for unknown leaf/container names.
+    unknown_leaf = tui_app.Entry(
+        path=("custom", "leaf"),
+        description="d",
+        handler_id="h",
+        platforms=("linux",),
+        group="G",
+    )
+    assert tui_app._subcommand_icon(unknown_leaf) == tui_app._TUI_GLYPHS_NERD["file"]
+    assert tui_app._heading_icon("Unknown heading:") == tui_app._TUI_GLYPHS_NERD["pointer"] + " "
 
     state.show_help = False
     pending = tui_app.AppState(entries=tui_app.build_entries(spec), platforms=("windows",))

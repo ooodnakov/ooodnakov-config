@@ -96,6 +96,13 @@ def _read_key(win: curses.window) -> int:
     return 27
 
 
+def _use_nerd_glyphs() -> bool:
+    if os.environ.get("OOOCONF_ASCII") == "1":
+        return False
+    encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
+    return "utf" in encoding
+
+
 def _safe_addstr(win: Any, y: int, x: int, text: str, attr: int = 0) -> None:
     if not text:
         return
@@ -158,17 +165,20 @@ def _curses_select(
         key_npage = getattr(curses, "KEY_NPAGE", -2)
         key_home = getattr(curses, "KEY_HOME", -2)
         key_end = getattr(curses, "KEY_END", -2)
-        ascii_only = os.environ.get("OOOCONF_ASCII") == "1"
-        pointer = ">" if ascii_only else "▸"
-        up_mark = "^" if ascii_only else "↑"
-        down_mark = "v" if ascii_only else "↓"
+        nerd = _use_nerd_glyphs()
+        pointer = "\uf105" if nerd else ">"
+        up_mark = "\uf062" if nerd else "^"
+        down_mark = "\uf063" if nerd else "v"
+        checked_box = "\uf14a" if nerd else "[x]"
+        unchecked_box = "\uf096" if nerd else "[ ]"
+        title_prefix = "\uf0ca " if nerd else ""
 
         while True:
             win.clear()
             win.border()
 
             # Title with selection count
-            badge = f" {title} ({len(selected)}/{len(items)}) "
+            badge = f" {title_prefix}{title} ({len(selected)}/{len(items)}) "
             _safe_addstr(win, 0, 2, badge[: max(0, width - 4)], curses.A_REVERSE | curses.A_BOLD)
 
             # Items (scrolling viewport keeps long lists fully reachable)
@@ -183,10 +193,10 @@ def _curses_select(
                 _safe_addstr(win, max(1, height - 3), max(1, width - 3), down_mark, curses.A_DIM)
             for slot, i in enumerate(range(offset, min(len(items), offset + visible))):
                 y = slot + 2
-                prefix = "[x]" if i in selected else "[ ]"
+                prefix = checked_box if i in selected else unchecked_box
                 marker = pointer if cursor == i else " "
                 attr = curses.A_REVERSE | curses.A_BOLD if cursor == i else curses.A_NORMAL
-                text = f"{marker}{prefix} {items[i]}"
+                text = f"{marker} {prefix} {items[i]}" if nerd else f"{marker}{prefix} {items[i]}"
                 _safe_addstr(win, y, 2, text[: max(0, width - 4)], attr)
 
             # Instructions
@@ -269,16 +279,21 @@ def _curses_confirm(prompt: str, default: bool) -> bool | None:
         win.keypad(True)
         win.timeout(100)
 
+        nerd = _use_nerd_glyphs()
+        confirm_title = " \uf059 Confirm " if nerd else " Confirm "
+        yes_label = "[ \uf00c Yes ]" if nerd else "[ Yes ]"
+        no_label = "[ \uf057 No ]" if nerd else "[  No  ]"
+
         choice = -1
         while choice == -1:
             win.clear()
             win.border()
-            _safe_addstr(win, 0, 2, " Confirm ", curses.A_REVERSE | curses.A_BOLD)
+            _safe_addstr(win, 0, 2, confirm_title, curses.A_REVERSE | curses.A_BOLD)
             _safe_addstr(win, 2, 4, prompt[: max(0, width - 8)])
             yes_attr = curses.A_REVERSE | curses.A_BOLD if default else curses.A_NORMAL
             no_attr = curses.A_NORMAL if default else curses.A_REVERSE | curses.A_BOLD
-            _safe_addstr(win, 4, max(2, width // 2 - 10), "[ Yes ]", yes_attr)
-            _safe_addstr(win, 4, max(10, width // 2 + 2), "[  No  ]", no_attr)
+            _safe_addstr(win, 4, max(2, width // 2 - 11), yes_label, yes_attr)
+            _safe_addstr(win, 4, max(12, width // 2 + 2), no_label, no_attr)
             win.refresh()
 
             try:

@@ -858,26 +858,131 @@ def _preview_body_role(line: str) -> str:
     return "plain"
 
 
+def _platform_icon(name: str) -> str:
+    key = "apple" if name == "macos" else name
+    return _glyph(key) if _nerd_enabled() else ""
+
+
+def _platform_badges(platforms: Sequence[str]) -> str:
+    if not _nerd_enabled():
+        return f"[{' '.join(platforms)}]"
+    return "  ".join(f"{_platform_icon(p)} {p}" for p in platforms)
+
+
+def _heading_icon(line: str) -> str:
+    if not _nerd_enabled():
+        return ""
+    key_map = {
+        "Examples": "lightbulb",
+        "Options": "sliders",
+        "Global options": "sliders",
+        "Subcommands": "sitemap",
+        "Values": "tag",
+        "Modes": "sliders",
+        "Aliases": "tag",
+        "Environment overrides": "key",
+        "Safety": "shield",
+        "Output": "terminal",
+        "Transport": "cloud",
+        "Hosts": "cloud",
+        "Exit codes": "info",
+        "Bars": "bars",
+        "Themes": "theme",
+        "Window managers": "pane",
+    }
+    name = key_map.get(line.rstrip(":").strip())
+    return _icon_prefix(name) if name else _icon_prefix("pointer")
+
+
+def _group_icon(group_title: str) -> str:
+    if not _nerd_enabled():
+        return cli_ui.icon("section")
+    key_map = {
+        "SETUP": "rocket",
+        "INSPECT & VALIDATE": "stethoscope",
+        "MANAGE STATE": "lock",
+        "SHELL / SECRETS / AGENTS": "terminal",
+    }
+    return _glyph(key_map.get(group_title.upper(), "sitemap"))
+
+
+def _subcommand_icon(entry: Entry) -> str:
+    if len(entry.path) == 1:
+        return cli_ui.cmd_icon(entry.path[0])
+    if not _nerd_enabled():
+        return _glyph("folder") if entry.has_children else _glyph("file")
+    name = entry.name
+    cmd_backed = {
+        "status": "status",
+        "doctor": "doctor",
+        "install": "install",
+        "install-scripts-build": "install",
+        "update": "update",
+        "komorebi": "komorebi",
+        "forgit-aliases": "delta",
+        "psfzf-git": "delta",
+    }
+    if name in cmd_backed:
+        return cli_ui.cmd_icon(cmd_backed[name])
+    glyph_map = {
+        "mcp": "plug",
+        "skills": "star",
+        "provider": "cloud",
+        "rtk": "bolt",
+        "bar": "bars",
+        "sync": "refresh",
+        "reload": "refresh",
+        "detect": "search",
+        "inspect": "search",
+        "list": "list",
+        "ls": "list",
+        "view": "eye",
+        "add": "plus",
+        "remove": "trash",
+        "rm": "trash",
+        "del": "trash",
+        "login": "sign_in",
+        "unlock": "unlock",
+        "logout": "sign_out",
+        "export": "upload",
+        "apply": "check",
+        "start": "play",
+        "stop": "stop",
+        "set": "sliders",
+        "init": "sliders",
+        "prompt": "terminal",
+        "prompt-style": "terminal",
+        "typo-handling": "terminal",
+        "psfzf-tab": "terminal",
+        "poshgit": "terminal",
+        "auto-uv-env": "terminal",
+    }
+    if name in glyph_map:
+        return _glyph(glyph_map[name])
+    return _glyph("folder") if entry.has_children else _glyph("file")
+
+
 def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -> list[tuple[str, str]]:
     """(text, role) lines for the preview pane: identity, badges, help body."""
     applicable = entry_applicable(entry, _entry_platforms(platform))
     if not applicable:
-        mode_tag = "unavailable"
+        mode_tag = f"{_icon_prefix('ban')}unavailable"
     elif entry.has_children:
-        mode_tag = f"group ({len(entry.children)})"
+        mode_tag = f"{_icon_prefix('folder_open')}group ({len(entry.children)})"
     elif entry.path in CAPTURED_SAFE:
-        mode_tag = "read-only"
+        mode_tag = f"{_icon_prefix('check')}read-only"
     else:
-        mode_tag = "mutating"
+        mode_tag = f"{_icon_prefix('bolt')}mutating"
 
-    badge_parts = [f"[{' '.join(entry.platforms)}]", entry.handler_id, f"· {entry.group}", f"· {mode_tag}"]
+    badge_parts = [_platform_badges(entry.platforms), entry.handler_id, f"· {entry.group}", f"· {mode_tag}"]
     if len(entry.path) == 1:
         aliases = _aliases_for(spec, entry.name)
         if aliases:
-            badge_parts.append(f"· aliases: {', '.join(aliases)}")
+            badge_parts.append(f"· {_icon_prefix('tag')}aliases: {', '.join(aliases)}")
 
+    title_icon = _subcommand_icon(entry)
     lines: list[tuple[str, str]] = [
-        (f"{cli_ui.cmd_icon(entry.path[0])}  oooconf {entry.full_name}", "title"),
+        (f"{title_icon}  oooconf {entry.full_name}", "title"),
         (entry.description, "desc"),
         ("   ".join(badge_parts), "badge"),
         ("", "blank"),
@@ -891,21 +996,24 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
         lines.append((f"{_icon_prefix('folder')}{len(entry.children)} subcommands: {child_names}", "info"))
         lines.append(
             (
-                f"{_icon_prefix('enter')}Enter opens subcommands · {_icon_prefix('terminal')}e runs this command in the terminal",
+                f"{_icon_prefix('enter')}Enter opens subcommands · {_icon_prefix('sliders')}a args · "
+                f"{_icon_prefix('terminal')}e runs this command in the terminal",
                 "hint",
             )
         )
     elif entry.path in CAPTURED_SAFE:
         lines.append(
             (
-                f"{_icon_prefix('enter')}Enter runs here and shows output · a args · {_icon_prefix('terminal')}e runs in the terminal",
+                f"{_icon_prefix('enter')}Enter runs here and shows output · {_icon_prefix('sliders')}a args · "
+                f"{_icon_prefix('terminal')}e runs in the terminal",
                 "hint",
             )
         )
     else:
         lines.append(
             (
-                f"{_icon_prefix('enter')}Enter asks to confirm, then runs in the terminal · a pass args",
+                f"{_icon_prefix('enter')}Enter asks to confirm, then runs in the terminal · "
+                f"{_icon_prefix('sliders')}a pass args",
                 "hint",
             )
         )
@@ -933,7 +1041,13 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
             deduped.append(line)
         body_lines = deduped
     for line in body_lines:
-        lines.append((line, _preview_body_role(line)))
+        role = _preview_body_role(line)
+        if role == "heading":
+            lines.append((f"{_heading_icon(line)}{line}", role))
+        elif role == "usage":
+            lines.append((f"{_icon_prefix('terminal')}{line}", role))
+        else:
+            lines.append((line, role))
     return lines
 
 
@@ -949,6 +1063,7 @@ _TUI_GLYPHS_NERD = {
     "arrow_up": "\uf062",
     "arrow_down": "\uf063",
     "folder": "\uf07b",
+    "folder_open": "\uf07c",
     "file": "\uf15b",
     "check": "\uf00c",
     "warn": "\uf071",
@@ -958,6 +1073,7 @@ _TUI_GLYPHS_NERD = {
     "keyboard": "\uf11c",
     "help": "\uf059",
     "search": "\uf002",
+    "filter": "\uf0b0",
     "terminal": "\uf120",
     "clock": "\uf017",
     "theme": "\uf1fc",
@@ -967,6 +1083,33 @@ _TUI_GLYPHS_NERD = {
     "linux": "\uf17c",
     "apple": "\uf179",
     "windows": "\uf17a",
+    "list": "\uf0ca",
+    "eye": "\uf06e",
+    "pause": "\uf04c",
+    "play": "\uf04b",
+    "stop": "\uf04d",
+    "refresh": "\uf021",
+    "sliders": "\uf1de",
+    "tag": "\uf02b",
+    "bolt": "\uf0e7",
+    "ban": "\uf05e",
+    "shield": "\uf132",
+    "plug": "\uf1e6",
+    "star": "\uf005",
+    "cloud": "\uf0c2",
+    "sign_in": "\uf090",
+    "unlock": "\uf09c",
+    "sign_out": "\uf08b",
+    "plus": "\uf055",
+    "trash": "\uf1f8",
+    "upload": "\uf093",
+    "bars": "\uf0c9",
+    "sitemap": "\uf0e8",
+    "lightbulb": "\uf0eb",
+    "key": "\uf084",
+    "rocket": "\uf135",
+    "stethoscope": "\uf0f1",
+    "lock": "\uf023",
 }
 _TUI_GLYPHS_ASCII = {
     "pointer": ">",
@@ -976,6 +1119,7 @@ _TUI_GLYPHS_ASCII = {
     "arrow_up": "^",
     "arrow_down": "v",
     "folder": "[+]",
+    "folder_open": "[+]",
     "file": "[.]",
     "check": "[ok]",
     "warn": "[!]",
@@ -985,6 +1129,7 @@ _TUI_GLYPHS_ASCII = {
     "keyboard": "keys",
     "help": "?",
     "search": "/",
+    "filter": "/",
     "terminal": "term",
     "clock": "clk",
     "theme": "theme",
@@ -994,6 +1139,33 @@ _TUI_GLYPHS_ASCII = {
     "linux": "linux",
     "apple": "macos",
     "windows": "win",
+    "list": "list",
+    "eye": "view",
+    "pause": "pause",
+    "play": "play",
+    "stop": "stop",
+    "refresh": "sync",
+    "sliders": "args",
+    "tag": "tag",
+    "bolt": "run",
+    "ban": "n/a",
+    "shield": "safe",
+    "plug": "mcp",
+    "star": "skill",
+    "cloud": "cloud",
+    "sign_in": "in",
+    "unlock": "open",
+    "sign_out": "out",
+    "plus": "+",
+    "trash": "del",
+    "upload": "exp",
+    "bars": "bar",
+    "sitemap": "tree",
+    "lightbulb": "ex",
+    "key": "env",
+    "rocket": "setup",
+    "stethoscope": "check",
+    "lock": "lock",
 }
 
 
@@ -1279,13 +1451,36 @@ HELP_LINES: tuple[tuple[str, str], ...] = (
 )
 
 
+def _help_lines() -> list[tuple[str, str]]:
+    if not _nerd_enabled():
+        return list(HELP_LINES)
+    g = _TUI_GLYPHS_NERD
+    return [
+        ("Keys", "title"),
+        (f"  {g['arrow_up']}{g['arrow_down']}  j / k         move · PgUp PgDn · g G top/bottom", "plain"),
+        (f"  {g['enter']}   Enter / {g['arrow_right']}     open subcommands, or run a leaf command", "plain"),
+        (f"  {g['arrow_left']}   h / Bksp      back to the parent command list", "plain"),
+        (f"  {g['search']}   /             fuzzy filter across commands & subcommands", "plain"),
+        (f"  {g['sliders']}   a             run selected command with custom args (Tab completes)", "plain"),
+        (f"  {g['terminal']}   e             run the selected command in the terminal", "plain"),
+        (f"  {g['pane']}   Tab / S-Tab   cycle focus: list ↔ preview ↔ output", "plain"),
+        (f"  {g['refresh']}   r / f         in output: re-run command · toggle follow", "plain"),
+        (f"  {g['theme']}   t             cycle color theme live", "plain"),
+        (f"  {g['help']}   ? / q         this help · {g['power']} quit · {g['stop']} Ctrl-C stop a run", "plain"),
+        ("", "blank"),
+        (f"  {g['shield']} Read-only leaves (and --dry-run/--check) run here; mutating ones ask first.", "muted"),
+        (f"  {g['theme']} Theme: OOOCONF_THEME · Icons: OOOCONF_ASCII=1 · No color: NO_COLOR", "muted"),
+    ]
+
+
 def _footer_hint(state: AppState, max_width: int | None = None) -> tuple[str, str]:
     """Context-sensitive key hint and its color role."""
     g = _TUI_GLYPHS_NERD if _nerd_enabled() else _TUI_GLYPHS_ASCII
     caret = "▌" if _nerd_enabled() else "_"
     if state.editing_args:
         return (
-            f" {_icon_prefix('terminal')}args · Tab complete · {g['enter']} run · Esc cancel ",
+            f" {_icon_prefix('sliders')}args · {_icon_prefix('arrow_right')}Tab complete · "
+            f"{g['enter']} run · {_icon_prefix('fail')}Esc cancel ",
             "info",
         )
     if state.filtering:
@@ -1295,15 +1490,18 @@ def _footer_hint(state: AppState, max_width: int | None = None) -> tuple[str, st
             "muted",
         )
     if state.running:
+        follow_icon = _icon_prefix("play" if state.output_follow else "pause")
         return (
-            f" {_icon_prefix('terminal')}running… · {g['arrow_up']}{g['arrow_down']} scroll · f follow · Ctrl-C stop ",
+            f" {_icon_prefix('terminal')}running… · {g['arrow_up']}{g['arrow_down']} scroll · "
+            f"{follow_icon}f follow · {_icon_prefix('stop')}Ctrl-C stop ",
             "warn",
         )
     if state._in_output():
         follow_state = "on" if state.output_follow else "paused"
+        follow_icon = _icon_prefix("play" if state.output_follow else "pause")
         return (
             f" {g['arrow_left']} back to list · {g['arrow_up']}{g['arrow_down']} scroll · "
-            f"r re-run · f follow ({follow_state}) ",
+            f"{_icon_prefix('refresh')}r re-run · {follow_icon}f follow ({follow_state}) ",
             "muted",
         )
     if state.status:
@@ -1311,7 +1509,7 @@ def _footer_hint(state: AppState, max_width: int | None = None) -> tuple[str, st
     if state.focus == "preview":
         return (
             f" {g['arrow_up']}{g['arrow_down']} scroll preview · PgUp/PgDn page · "
-            f"a args · {_icon_prefix('pane')}Tab list · {g['help']} help ",
+            f"{_icon_prefix('sliders')}a args · {_icon_prefix('pane')}Tab list · {g['help']} help ",
             "muted",
         )
     entry = state.current
@@ -1326,7 +1524,7 @@ def _footer_hint(state: AppState, max_width: int | None = None) -> tuple[str, st
         parts.append((f"{g['enter']} run here", 5))
     elif entry is not None:
         parts.append((f"{g['enter']} run in terminal", 5))
-    parts.append(("a args", 2))
+    parts.append((f"{_icon_prefix('sliders')}a args", 2))
     parts.append((f"{_icon_prefix('terminal')}terminal", 3))
     parts.append((f"{_icon_prefix('pane')}pane", 1))
     parts.append((f"{_icon_prefix('theme')}t theme", 0))
@@ -1394,7 +1592,10 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
     # Sidebar layout & scroll pre-computation so the panel border draws the scrollbar.
     shown = state.filtered
     total_count = len(state.search_pool) if state.query.strip() else len(state.visible_entries)
-    crumb = f" {_glyph('pointer')} ".join(("oooconf", *state.scope)) if state.scope else "COMMANDS"
+    if state.scope:
+        crumb = f"{_icon_prefix('folder_open')}" + f" {_glyph('pointer')} ".join(("oooconf", *state.scope))
+    else:
+        crumb = f"{_icon_prefix('list')}COMMANDS"
     count = f"{len(shown)}/{total_count}"
     body_rows = _sidebar_rows(state)
     inner_h_est = max(1, side_rect.h - 2)
@@ -1419,7 +1620,7 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
     row_y = inner.y
     if state.query or state.filtering:
         caret = "▌" if _nerd_enabled() else "_"
-        prompt = f"/{state.query}" + (caret if state.filtering else "")
+        prompt = f"{_icon_prefix('filter')}/{state.query}" + (caret if state.filtering else "")
         _add(win, row_y, inner.x, prompt, _attr("info"), inner.w)
         row_y += 1
     visible_h = max(1, inner.y + inner.h - row_y)
@@ -1430,7 +1631,8 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         kind, payload, idx = body_rows[i]
         y = row_y + slot
         if kind == "group":
-            _add(win, y, inner.x, f"{cli_ui.icon('section')} {payload}", _attr("group"), inner.w)
+            assert isinstance(payload, str)
+            _add(win, y, inner.x, f"{_group_icon(payload)} {payload}", _attr("group"), inner.w)
             continue
         assert isinstance(payload, Entry)
         entry = payload
@@ -1438,15 +1640,15 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         selected = is_current and state.focus == "list"
         dim = not entry_applicable(entry, state.platforms)
         marker = f"{_glyph('pointer')} " if is_current else "  "
-        if len(entry.path) == 1:
-            icon = cli_ui.cmd_icon(entry.path[0])
-        else:
-            icon = _glyph("folder") if entry.has_children else _glyph("file")
+        icon = _subcommand_icon(entry)
         suffix_parts: list[str] = []
         if entry.has_children:
             suffix_parts.append(f"{_glyph('pointer')}{len(entry.children)}")
         if dim:
-            suffix_parts.append(f"·{entry.platforms[0]}")
+            if _nerd_enabled():
+                suffix_parts.append(f"{_platform_icon(entry.platforms[0])} {entry.platforms[0]}")
+            else:
+                suffix_parts.append(f"·{entry.platforms[0]}")
         suffix = " ".join(suffix_parts)
         label = _entry_label(entry, state)
         text = _format_sidebar_line(marker, icon, label, suffix, max(1, inner.w - 1))
@@ -1457,7 +1659,14 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         else:
             _add(win, y, inner.x + 1, text, _attr("muted" if dim else "plain"), inner.w - 1)
     if not shown:
-        _add(win, row_y, inner.x + 1, "no match — Esc clears filter", _attr("warn"), inner.w - 1)
+        _add(
+            win,
+            row_y,
+            inner.x + 1,
+            f"{_icon_prefix('warn')}no match — Esc clears filter",
+            _attr("warn"),
+            inner.w - 1,
+        )
 
     # Preview / output pane
     output_active = state._in_output() and (state.output or state.running or state.output_code is not None)
@@ -1470,14 +1679,15 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
             state.output_scroll = max(0, len(wrapped_out) - out_body_h)
         max_out_scroll = max(0, len(wrapped_out) - out_body_h)
         state.output_scroll = min(state.output_scroll, max_out_scroll)
-        panel_title = "Output"
+        panel_title = f"{_icon_prefix('terminal')}Output"
         if state.running:
-            panel_right = "running"
+            panel_right = f"{_icon_prefix('play')}running"
             right_role = "warn"
             pane_role = "warn"
         elif state.output_code is not None:
-            follow_tag = "" if state.output_follow else " · paused"
-            panel_right = f"exit {state.output_code}{follow_tag}"
+            status_icon = _icon_prefix("check" if state.output_code == 0 else "fail")
+            follow_tag = "" if state.output_follow else f" · {_icon_prefix('pause')}paused"
+            panel_right = f"{status_icon}exit {state.output_code}{follow_tag}"
             right_role = "ok" if state.output_code == 0 else "fail"
             pane_role = "section" if state.focus == "output" else "muted"
         else:
@@ -1499,7 +1709,7 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         wrapped_prev = _wrap_preview(current, spec, repo_root, platform, pane_w_est) if current is not None else []
         max_prev_scroll = max(0, len(wrapped_prev) - pane_h_est)
         state.preview_scroll = min(state.preview_scroll, max_prev_scroll)
-        panel_title = "Preview"
+        panel_title = f"{_icon_prefix('eye')}Preview"
         if len(wrapped_prev) > pane_h_est:
             end_line = min(len(wrapped_prev), state.preview_scroll + pane_h_est)
             panel_right = f"{state.preview_scroll + 1}-{end_line}/{len(wrapped_prev)}"
@@ -1535,22 +1745,28 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
 
     caret = "▌" if _nerd_enabled() else "_"
     if state.show_help:
-        _draw_modal(win, cols, rows, list(HELP_LINES), 78, title_icon=_icon_prefix("keyboard").strip())
+        _draw_modal(win, cols, rows, _help_lines(), 80, title_icon=_icon_prefix("keyboard").strip())
     if state.editing_args and state.args_entry is not None:
         suggestions = state.args_entry.arg_suggestions
         chips = "  ".join(suggestions[:8]) + ("  …" if len(suggestions) > 8 else "") if suggestions else "(none)"
         modal_lines: list[tuple[str, str]] = [
             (f"Arguments for oooconf {state.args_entry.full_name}", "title"),
             ("", "blank"),
-            (f"> {state.args_text}{caret}", "info"),
+            (f"{_glyph('pointer')} {state.args_text}{caret}", "info"),
             ("", "blank"),
-            (f"Options/values: {chips}", "muted"),
+            (f"{_icon_prefix('tag')}Options/values: {chips}", "muted"),
         ]
         if state.args_error:
             modal_lines.append((f"{_icon_prefix('warn')}{state.args_error}", "fail"))
         else:
-            modal_lines.append(("  Tab complete   Enter run   Esc cancel", "hint"))
-        _draw_modal(win, cols, rows, modal_lines, 72, title_icon=_icon_prefix("terminal").strip())
+            modal_lines.append(
+                (
+                    f"  {_icon_prefix('arrow_right')}Tab complete   {_icon_prefix('enter')}Enter run   "
+                    f"{_icon_prefix('fail')}Esc cancel",
+                    "hint",
+                )
+            )
+        _draw_modal(win, cols, rows, modal_lines, 72, title_icon=_icon_prefix("sliders").strip())
     if state.pending is not None:
         cmd_line = state.pending.full_name
         if state.pending_args:
@@ -1565,7 +1781,7 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
                 ("This may change files or state and runs in", "plain"),
                 ("your terminal, with its own prompts.", "plain"),
                 ("", "blank"),
-                ("  y / Enter   run      n / Esc   cancel", "warn"),
+                (f"  {_icon_prefix('check')}y / Enter   run      {_icon_prefix('fail')}n / Esc   cancel", "warn"),
             ],
             64,
             title_icon=_icon_prefix("warn").strip(),
@@ -1614,21 +1830,34 @@ def _draw_output(
     title = state.output_title or "output"
     if state.running:
         elapsed = (
-            f" ({_format_duration(max(0.0, time.monotonic() - state.output_started))})" if state.output_started else ""
+            f" ({_icon_prefix('clock')}{_format_duration(max(0.0, time.monotonic() - state.output_started))})"
+            if state.output_started
+            else ""
         )
-        _add(win, y, x, f"{frame[tick]} {title} — running{elapsed}  Ctrl-C stop", _attr("warn"), w)
+        _add(
+            win,
+            y,
+            x,
+            f"{frame[tick]} {title} — running{elapsed}  {_icon_prefix('stop')}Ctrl-C stop",
+            _attr("warn"),
+            w,
+        )
         body_y = y + 1
     else:
         role = "ok" if state.output_code == 0 else "fail"
         status_prefix = _icon_prefix("check" if state.output_code == 0 else "fail")
-        elapsed = f" ({_format_duration(state.output_elapsed)})" if state.output_elapsed is not None else ""
+        elapsed = (
+            f" ({_icon_prefix('clock')}{_format_duration(state.output_elapsed)})"
+            if state.output_elapsed is not None
+            else ""
+        )
         _add(win, y, x, f"{status_prefix}{title} — exit {state.output_code}{elapsed}", _attr(role), w)
         body_y = y + 1
     body_h = max(1, h - 1)
     if wrapped is None:
         wrapped = _wrap_output(state.output, w)
     if not wrapped and not state.running:
-        _add(win, body_y, x, "(no output)", _attr("muted"), w)
+        _add(win, body_y, x, f"{_icon_prefix('info')}(no output)", _attr("muted"), w)
         return
     if state.output_follow:
         state.output_scroll = max(0, len(wrapped) - body_h)

@@ -244,3 +244,27 @@ def test_curses_confirm_toggle_shortcuts_and_cancel(monkeypatch: pytest.MonkeyPa
     fake_curses_esc, _, _ = _make_fake_curses([27, -1])
     monkeypatch.setattr(tui, "curses", fake_curses_esc)
     assert tui.confirm("Continue?", default=True) is None
+
+
+def test_curses_select_and_confirm_nerd_glyphs_on_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OOOCONF_ASCII", raising=False)
+    monkeypatch.setattr(tui.sys, "stdout", SimpleNamespace(encoding="utf-8"))
+    monkeypatch.setattr(tui, "_CURSES_AVAILABLE", True)
+    monkeypatch.setattr(tui, "is_interactive", lambda: True)
+
+    fake_sel, _, sel_win = _make_fake_curses([ord(" "), ord("\n")])
+    monkeypatch.setattr(tui, "curses", fake_sel)
+    assert tui.interactive_select(["alpha", "beta"], title="Tools") == ["alpha"]
+    sel_written = "\n".join(call.args[2] for call in sel_win.addstr.call_args_list)
+    assert "\uf0ca" in sel_written  # list title icon
+    assert "\uf105" in sel_written  # pointer icon
+    assert "\uf096" in sel_written  # unchecked box
+    assert "\uf14a" in sel_written  # checked box
+
+    fake_cfm, _, cfm_win = _make_fake_curses([ord("y")])
+    monkeypatch.setattr(tui, "curses", fake_cfm)
+    assert tui.confirm("Proceed?", default=False) is True
+    cfm_written = "\n".join(call.args[2] for call in cfm_win.addstr.call_args_list)
+    assert "\uf059" in cfm_written
+    assert "\uf00c" in cfm_written
+    assert "\uf057" in cfm_written
