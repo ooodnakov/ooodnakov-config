@@ -355,17 +355,27 @@ switch ($command) {
         Invoke-DeltaCommand -DeltaArgs $remaining
     }
     "agents" {
-        if ($remaining.Count -eq 0 -or $remaining[0] -in @("-h", "--help", "help")) {
+        if ($remaining.Count -eq 0) {
+            if ($dryRunRequested) {
+                throw "--dry-run is not supported for agents"
+            }
             Show-CommandUsage "agents"
             exit 0
         }
-        # Subcommands own --dry-run, so forward the hoisted global flag at the end.
-        $agentsDryRun = @()
+        if ($remaining.Count -eq 1 -and $remaining[0] -in @("-h", "--help", "help")) {
+            Show-CommandUsage "agents"
+            exit 0
+        }
+        # Subcommands own --dry-run and --all, so forward the hoisted global flags at the end.
+        $agentsFlags = @()
+        if ($allDepsRequested) {
+            $agentsFlags += "--all"
+        }
         if ($dryRunRequested) {
-            $agentsDryRun = @("--dry-run")
+            $agentsFlags += "--dry-run"
         }
         Require-PythonRuntime
-        Run-Python -ScriptPath $AgentsToolScript -ScriptArgs (@("--repo-root", $RepoRoot) + $remaining + $agentsDryRun)
+        Run-Python -ScriptPath $AgentsToolScript -ScriptArgs (@("--repo-root", $RepoRoot) + $remaining + $agentsFlags)
     }
     "fleet" {
         if ($remaining.Count -eq 0 -or $remaining[0] -in @("-h", "--help", "help")) {

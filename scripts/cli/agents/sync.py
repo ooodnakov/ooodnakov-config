@@ -14,6 +14,7 @@ from .config import (
     existing_default_path,
     get_platform_common_text,
     load_common_data,
+    loads_json_lenient,
     parse_agent_clis,
     parse_agent_targets,
     parse_agent_update_specs,
@@ -152,7 +153,7 @@ def _sync_mcp_file_target(
         return None
     render_entry = resolve_collab("render_mcp_server_entry", render_mcp_server_entry)
     try:
-        mcp_data = json.loads(mcp_file.read_text(encoding="utf-8")) if mcp_file.exists() else {}
+        mcp_data = loads_json_lenient(mcp_file.read_text(encoding="utf-8")) if mcp_file.exists() else {}
         mcp_servers = common_data.get("mcp_servers", {})
         mcp_key = "mcpServers"
         if mcp_key not in mcp_data:
@@ -266,7 +267,7 @@ def _sync_json_target(
     render_entry = resolve_collab("render_mcp_server_entry", render_mcp_server_entry)
     render_opencode = resolve_collab("render_opencode_mcp_entry", render_opencode_mcp_entry)
     try:
-        data = json.loads(existing.read_text(encoding="utf-8"))
+        data = loads_json_lenient(existing.read_text(encoding="utf-8"))
         needs_update = False
         mcp_servers = common_data.get("mcp_servers", {})
 

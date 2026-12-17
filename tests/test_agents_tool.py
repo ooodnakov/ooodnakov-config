@@ -1348,3 +1348,192 @@ def test_cmd_install_scripts_build_escapes_sh_and_ps1_messages(tmp_path):
     assert "printf '%s\\n' 'Installing O'\"'\"'Reilly\u2019s Agent $(whoami) via pnpm...'" in sh_text
     assert "Write-Host 'Installing O''Reilly\u2019\u2019s Agent $(whoami) via pnpm...'" in ps1_text
     assert 'Write-Host "' not in ps1_text
+
+
+def test_parse_args_accepts_repo_root_and_config_after_subcommand():
+    args = agents_tool.parse_args(["--repo-root", "/first", "detect", "--config", "/custom.json"])
+    assert args.command == "detect"
+    assert args.repo_root == "/first"
+    assert args.config == "/custom.json"
+
+    override = agents_tool.parse_args(["--repo-root", "/first", "sync", "--repo-root", "/second", "--check"])
+    assert override.repo_root == "/second"
+    assert override.check is True
+
+    dry_status = agents_tool.parse_args(["status", "--dry-run"])
+    assert dry_status.command == "status"
+    assert dry_status.dry_run is True
+
+    dry_build = agents_tool.parse_args(["install-scripts-build", "--dry-run"])
+    assert dry_build.command == "install-scripts-build"
+    assert dry_build.dry_run is True
+
+
+def test_inspect_agent_configs_antigravity_checks_separate_mcp_file(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    cfg_dir = home / ".gemini/config"
+    cfg_dir.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+    (cfg_dir / "config.json").write_text('{"theme": "dark"}\n', encoding="utf-8")
+    (cfg_dir / "mcp_config.json").write_text(
+        '{"mcpServers": {"context7": {"serverUrl": "https://mcp.context7.com/mcp"}}}\n',
+        encoding="utf-8",
+    )
+    target = agents_tool.AgentConfigTarget(
+        name="Antigravity",
+        format="json",
+        default_paths=["~/.gemini/config/config.json"],
+        mcp_paths=["~/.gemini/config/mcp_config.json"],
+    )
+    common_data = {"mcp_servers": {"context7": {"url": "https://mcp.context7.com/mcp"}}, "skills": []}
+
+    results, failed = agents_tool.inspect_agent_configs([target], common_data)
+    assert not failed
+    assert results[0].shape_issues == []
+    assert results[0].missing_mcp == []
+
+    # Separate mcp_config.json missing mcpServers still fails shape validation.
+    (cfg_dir / "mcp_config.json").write_text('{"other": {"context7": {}}}\n', encoding="utf-8")
+    results_bad, failed_bad = agents_tool.inspect_agent_configs([target], common_data)
+    assert failed_bad
+    assert results_bad[0].shape_issues == ['expected "mcpServers" object']
+
+
+def test_lenient_jsonc_parsing_in_doctor_and_provider_sync(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    opencode_dir = home / ".config/opencode"
+    opencode_dir.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+    opencode_path = opencode_dir / "opencode.json"
+    opencode_path.write_text(
+        '{\n  // JSONC comment with https://example.com\n  "$schema": "https://opencode.ai/config.json",\n'
+        '  "mcp": {"context7": {"type": "remote", "url": "https://mcp.context7.com/mcp",}},\n}\n',
+        encoding="utf-8",
+    )
+    target = agents_tool.AgentConfigTarget(
+        name="OpenCode",
+        format="json",
+        default_paths=["~/.config/opencode/opencode.json"],
+    )
+    common_data = {"mcp_servers": {"context7": {"url": "https://mcp.context7.com/mcp"}}, "skills": []}
+
+    results, failed = agents_tool.inspect_agent_configs([target], common_data)
+    assert not failed
+    assert results[0].parse_error == ""
+    assert results[0].shape_issues == []
+
+    # provider sync --check also reads JSONC without failing.
+    assert agents_tool.upsert_opencode_minimax_config(
+        opencode_path, region="global", materialize_secrets=False, check_only=True
+    )
+
+
+def test_doctor_dry_run_does_not_count_missing_clis_as_failures(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(
+        agents_tool, "detect_clis", lambda clis: [{"name": "Aider", "command": "aider", "installed": False, "path": ""}]
+    )
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "common.json").write_text('{"mcp_servers": {}, "skills": []}\n', encoding="utf-8")
+    cfg = {
+        "common_data_file": "common.json",
+        "agent_clis": [{"name": "Aider", "command": "aider"}],
+        "agent_configs": [],
+    }
+    rc = agents_tool.cmd_doctor(repo, cfg, strict_paths=False, dry_run=True)
+    assert rc == 0
+    assert "Summary: 0 checks would fail." in capsys.readouterr().out
+
+
+def test_skills_sync_filters_cli_agents_and_handles_unknown_agents(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    local_dir = repo / "skills" / "demo-local"
+    local_dir.mkdir(parents=True)
+    (repo / "common.json").write_text(
+        json.dumps(
+            {
+                "skill_specs": [
+                    {"installer": "skills", "name": "worktrunk", "source": "https://github.com/max-sixty/worktrunk"},
+                    {
+                        "installer": "local",
+                        "name": "demo-local",
+                        "source": "skills/demo-local",
+                        "agents": ["omp", "codex"],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = {
+        "common_data_file": "common.json",
+        "agent_clis": [
+            {"name": "OpenCode", "command": "opencode"},
+            {"name": "OpenAI Codex CLI", "command": "codex"},
+            {"name": "Oh My Pi", "command": "omp"},
+        ],
+    }
+    monkeypatch.setattr(
+        agents_tool.shutil,
+        "which",
+        lambda cmd: f"/bin/{cmd}" if cmd in {"pnpm", "opencode", "codex", "omp"} else None,
+    )
+
+    rc = agents_tool.cmd_skills_sync(repo, cfg, check_only=True, agents=["opencode"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "No skill specs configured for agent 'opencode'" not in out
+    assert "-a opencode" in out
+    assert "-a codex" not in out
+    assert "Summary: synced 0/1 attempted" in out
+
+    # Selecting omp (local-only) skips cli_specs instead of running them for all agents.
+    rc_omp = agents_tool.cmd_skills_sync(repo, cfg, check_only=True, agents=["omp"])
+    out_omp = capsys.readouterr().out
+    assert rc_omp == 0
+    assert "Plan: worktrunk via skills CLI" not in out_omp
+    assert "Plan: link demo-local into omp" in out_omp
+    assert "Summary: synced 0/1 attempted" in out_omp
+
+    # Unknown agent fails with exit code 1.
+    rc_bad = agents_tool.cmd_skills_sync(repo, cfg, check_only=True, agents=["does-not-exist"])
+    assert rc_bad == 1
+
+
+def test_cmd_install_scripts_build_dry_run_does_not_write(tmp_path):
+    cfg = {
+        "agent_updates": [
+            {"name": "OpenAI Codex CLI", "command": "codex", "preferred": "npm", "package": "@openai/codex"}
+        ]
+    }
+    rc = agents_tool.cmd_install_scripts_build(tmp_path, cfg, dry_run=True)
+    assert rc == 0
+    assert not (tmp_path / "home").exists()
+
+
+def test_get_command_version_uses_windows_launcher(monkeypatch):
+    monkeypatch.setattr(agents_tool.os, "name", "nt")
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    monkeypatch.setattr(
+        agents_tool.shutil,
+        "which",
+        lambda name: r"C:\pnpm\codex.CMD" if name == "codex.CMD" else (r"C:\pnpm\codex" if name == "codex" else None),
+    )
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, stdout="codex-cli 0.1.0\n")
+
+    monkeypatch.setattr(agents_tool.subprocess, "run", fake_run)
+    assert agents_tool.get_command_version("codex") == "codex-cli 0.1.0"
+    assert seen == [[r"C:\pnpm\codex.CMD", "--version"]]

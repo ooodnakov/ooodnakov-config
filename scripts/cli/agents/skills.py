@@ -4,6 +4,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,18 @@ LOCAL_SKILL_DIRS: dict[str, tuple[str, str]] = {
     "claude": ("claude", "~/.claude/skills"),
     "codex": ("codex", "~/.codex/skills"),
     "antigravity": ("agy", "~/.gemini/config/skills"),
+}
+
+# Mapping from agent CLI executable name to ``skills`` CLI ``-a`` target name.
+SKILLS_CLI_AGENT_MAP: dict[str, str] = {
+    "claude": "claude-code",
+    "codex": "codex",
+    "agy": "antigravity",
+    "pi": "pi",
+    "opencode": "opencode",
+    "cursor-agent": "cursor",
+    "command-code": "command-code",
+    "qwen": "qwen-code",
 }
 
 
@@ -137,28 +150,26 @@ def sync_local_skills(
     return attempted, skipped, failed
 
 
-def skills_cli_agent_targets(config: dict[str, Any]) -> list[str]:
+def skills_cli_agent_targets(config: dict[str, Any], wanted: set[str] | None = None) -> list[str]:
     """Return ``skills`` CLI ``-a`` target names for installed agent CLIs."""
-    mapping = {
-        "claude": "claude-code",
-        "codex": "codex",
-        "agy": "antigravity",
-        "pi": "pi",
-        "opencode": "opencode",
-        "cursor-agent": "cursor",
-        "command-code": "command-code",
-        "qwen": "qwen-code",
-    }
     shutil_mod = resolve_collab("shutil", shutil)
     targets: list[str] = []
     for cli in parse_agent_clis(config["agent_clis"]):
-        mapped = mapping.get(cli.command)
-        if mapped and mapped not in targets and shutil_mod.which(cli.command):
+        mapped = SKILLS_CLI_AGENT_MAP.get(cli.command)
+        if not mapped or mapped in targets:
+            continue
+        if wanted is not None and cli.command.lower() not in wanted and mapped.lower() not in wanted:
+            continue
+        if shutil_mod.which(cli.command):
             targets.append(mapped)
     return targets
 
 
-def build_skills_cli_command(spec: dict[str, Any], config: dict[str, Any]) -> list[str]:
+def build_skills_cli_command(
+    spec: dict[str, Any],
+    config: dict[str, Any],
+    targets: list[str] | None = None,
+) -> list[str]:
     """Build the ``pnpm dlx skills add`` command for a skill spec."""
     command = [
         "pnpm",
@@ -171,7 +182,8 @@ def build_skills_cli_command(spec: dict[str, Any], config: dict[str, Any]) -> li
         "-g",
         "-y",
     ]
-    for target in skills_cli_agent_targets(config):
+    resolved_targets = skills_cli_agent_targets(config) if targets is None else targets
+    for target in resolved_targets:
         command.extend(["-a", target])
     return command
 
@@ -196,7 +208,17 @@ def cmd_skills_sync(
     unknown_specs = [s for s in skill_specs if s not in cli_specs and s not in local_specs]
 
     skill_dirs = resolve_collab("LOCAL_SKILL_DIRS", LOCAL_SKILL_DIRS)
-    spec_agents = sorted({str(agent).lower() for spec in local_specs for agent in (spec.get("agents") or skill_dirs)})
+    local_agent_keys = {str(agent).lower() for spec in local_specs for agent in (spec.get("agents") or skill_dirs)}
+    cli_agent_canonical = (
+        {("antigravity" if cmd == "agy" else cmd) for cmd in SKILLS_CLI_AGENT_MAP} if cli_specs else set()
+    )
+    cli_agent_aliases = (
+        {cmd.lower() for cmd in SKILLS_CLI_AGENT_MAP} | {target.lower() for target in SKILLS_CLI_AGENT_MAP.values()}
+        if cli_specs
+        else set()
+    )
+    select_agents = sorted(local_agent_keys | cli_agent_canonical)
+    known_agents = local_agent_keys | cli_agent_aliases
     if select and agents is not None:
         print_status_line("fail", "--select cannot be combined with --agents.")
         return 1
@@ -205,7 +227,7 @@ def cmd_skills_sync(
             print_status_line("fail", "--select requires an interactive terminal.")
             return 1
         agents = resolve_collab("interactive_select", interactive_select)(
-            spec_agents, title="Select agents to sync skills for"
+            select_agents, title="Select agents to sync skills for"
         )
         if agents is None:
             print_status_line("info", "Cancelled.")
@@ -217,10 +239,15 @@ def cmd_skills_sync(
     wanted: set[str] = set()
     if agents:
         wanted = {agent.lower() for agent in agents}
-        unmatched = sorted(wanted - set(spec_agents))
+        if "agy" in wanted:
+            wanted.add("antigravity")
+        if "antigravity" in wanted:
+            wanted.add("agy")
+        unmatched = sorted({agent.lower() for agent in agents} - known_agents)
         for agent in unmatched:
             print_status_line("warn", f"No skill specs configured for agent '{agent}'.")
-        if not cli_specs and not local_specs:
+        matched_agents = wanted & known_agents
+        if not matched_agents or (not cli_specs and not local_specs):
             print_status_line("warn", f"No skill specs match agents: {', '.join(agents)}")
             return 1
 
@@ -245,6 +272,7 @@ def cmd_skills_sync(
             f"Unsupported skill spec '{spec.get('name', 'unknown')}': set installer to 'skills' or 'local'.",
         )
 
+    filtered_cli_targets = skills_cli_agent_targets(config, wanted) if agents else None
     for spec in cli_specs:
         name = str(spec.get("name", "unknown"))
         source = str(spec.get("source", "")).strip()
@@ -253,13 +281,18 @@ def cmd_skills_sync(
             failed += 1
             continue
 
+        if agents and not filtered_cli_targets:
+            print_status_line("missing", f"{name}: no matching installed skills CLI agent; skipping.")
+            skipped += 1
+            continue
+
         attempted += 1
         if not shutil_mod.which("pnpm"):
             print_status_line("missing", f"pnpm not found; skipping skill {name}.")
             skipped += 1
             continue
 
-        command = build_skills_cli_command(spec, config)
+        command = build_skills_cli_command(spec, config, targets=filtered_cli_targets)
         command_display = shlex.join(command)
         if check_only or dry_run:
             print_status_line("ok", f"Plan: {name} via skills CLI")
@@ -268,6 +301,7 @@ def cmd_skills_sync(
 
         print_status_line("ok", f"Syncing {name} via skills CLI...")
         print_status_line("hint", f"  command: {command_display}")
+        sys.stdout.flush()
         command[0] = windows_launcher(command[0], shutil_mod.which)
         try:
             subprocess_mod.run(command, check=True)
@@ -291,7 +325,8 @@ def cmd_skills_sync(
         attempted += local_attempted
         skipped += local_skipped
         failed += local_failed
-        synced += local_attempted
+        if not check_only and not dry_run:
+            synced += max(0, local_attempted - local_skipped - local_failed)
 
     print_spacer()
     print_status_line("info", f"Summary: synced {synced}/{attempted} attempted; skipped {skipped}; failed {failed}.")
@@ -320,6 +355,7 @@ def cmd_skills_view(json_output: bool, check_only: bool) -> int:
 
     print_status_line("info", "Listing global shared skills catalog via pnpm dlx")
     print_status_line("hint", f"  command: {command_display}")
+    sys.stdout.flush()
     command[0] = windows_launcher(command[0], shutil_mod.which)
     result = subprocess_mod.run(command)
     if result.returncode != 0:

@@ -27,7 +27,7 @@ from .models import (
     print_status_line,
     resolve_collab,
 )
-from .skills import cmd_skills_add, cmd_skills_sync, cmd_skills_view
+from .skills import cmd_skills_add, cmd_skills_sync, cmd_skills_view, windows_launcher
 from .sync import cmd_provider_sync, cmd_rtk_init, cmd_sync
 
 
@@ -42,14 +42,30 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--repo-root", default=None, help="Repo root containing oooconf agent config.")
     parser.add_argument("--config", default=None, help="Override agent config JSON path.")
 
+    common_parent = argparse.ArgumentParser(add_help=False)
+    common_parent.add_argument(
+        "--repo-root",
+        default=argparse.SUPPRESS,
+        help="Repo root containing oooconf agent config.",
+    )
+    common_parent.add_argument(
+        "--config",
+        default=argparse.SUPPRESS,
+        help="Override agent config JSON path.",
+    )
+
     subparsers = parser.add_subparsers(dest="command", required=False)
 
-    detect_parser = subparsers.add_parser("detect", help="Detect known agent CLIs available on PATH.")
+    detect_parser = subparsers.add_parser(
+        "detect", parents=[common_parent], help="Detect known agent CLIs available on PATH."
+    )
     detect_parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
     detect_parser.add_argument("--dry-run", action="store_true", help="Show what would be detected.")
 
     sync_parser = subparsers.add_parser(
-        "sync", help="Sync the managed AGENTS.md block and MCP entries into global agent configs."
+        "sync",
+        parents=[common_parent],
+        help="Sync the managed AGENTS.md block and MCP entries into global agent configs.",
     )
     sync_parser.add_argument("--check", action="store_true", help="Validate only; do not write files.")
     sync_parser.add_argument("--dry-run", action="store_true", help="Show what would change without writing files.")
@@ -78,7 +94,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     doctor_parser = subparsers.add_parser(
-        "doctor", help="Validate AGENTS.md managed block and check common MCP/skills in agent config paths."
+        "doctor",
+        parents=[common_parent],
+        help="Validate AGENTS.md managed block and check common MCP/skills in agent config paths.",
     )
     doctor_parser.add_argument(
         "--strict-config-paths",
@@ -89,7 +107,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     mcp_parser = subparsers.add_parser("mcp", help="Manage Model Context Protocol (MCP) servers.")
     mcp_subparsers = mcp_parser.add_subparsers(dest="subcommand", required=True)
-    mcp_sync_parser = mcp_subparsers.add_parser("sync", help="Synchronize (clone/pull/install) managed MCP servers.")
+    mcp_sync_parser = mcp_subparsers.add_parser(
+        "sync", parents=[common_parent], help="Synchronize (clone/pull/install) managed MCP servers."
+    )
     mcp_sync_parser.add_argument("--check", action="store_true", help="Print planned actions without executing.")
     mcp_sync_parser.add_argument("--dry-run", action="store_true", help="Show what MCP servers would be synced.")
     mcp_sync_parser.add_argument(
@@ -106,7 +126,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Pick managed MCP servers interactively instead of syncing all of them.",
     )
-    mcp_add_parser = mcp_subparsers.add_parser("add", help="Add an MCP server entry to common-data.json.")
+    mcp_add_parser = mcp_subparsers.add_parser(
+        "add", parents=[common_parent], help="Add an MCP server entry to common-data.json."
+    )
     mcp_add_parser.add_argument("--name", help="Optional MCP server name (otherwise inferred from JSON key).")
     mcp_add_parser.add_argument(
         "--json",
@@ -117,19 +139,26 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_add_parser.add_argument("--multi", action="store_true", help="Allow multiple MCP entries in one JSON payload.")
     mcp_add_parser.add_argument("--preview", action="store_true", help="Show diff preview before writing.")
     mcp_add_parser.add_argument("--check", action="store_true", help="Validate and print changes without writing.")
-    mcp_subparsers.add_parser("status", help="Show status of managed MCP servers.")
+    mcp_add_parser.add_argument("--dry-run", action="store_true", help="Preview changes without writing.")
+    mcp_status_parser = mcp_subparsers.add_parser(
+        "status", parents=[common_parent], help="Show status of managed MCP servers."
+    )
+    mcp_status_parser.add_argument("--dry-run", action="store_true", help="Show MCP server status (read-only).")
 
     help_parser = subparsers.add_parser("help", help="Show this help message or a subcommand's help.")
     help_parser.add_argument("topics", nargs="*", help="One or more subcommand names, e.g. 'help mcp sync'.")
 
     rtk_parser = subparsers.add_parser("rtk", help="Manage RTK (Rust Token Killer) integration.")
     rtk_subparsers = rtk_parser.add_subparsers(dest="subcommand", required=True)
-    rtk_init_parser = rtk_subparsers.add_parser("init", help="Run 'rtk init --global' for all detected agents.")
+    rtk_init_parser = rtk_subparsers.add_parser(
+        "init", parents=[common_parent], help="Run 'rtk init --global' for all detected agents."
+    )
     rtk_init_parser.add_argument("--check", action="store_true", help="Print planned actions without executing.")
     rtk_init_parser.add_argument("--dry-run", action="store_true", help="Show what would be initialized.")
 
     update_parser = subparsers.add_parser(
         "update",
+        parents=[common_parent],
         help="Update installed agent CLIs and rebuild install scripts.",
     )
     update_parser.add_argument(
@@ -141,6 +170,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     install_parser = subparsers.add_parser(
         "install",
+        parents=[common_parent],
         help="Install configured agent CLIs.",
     )
     install_parser.add_argument(
@@ -165,15 +195,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     install_parser.add_argument("--dry-run", action="store_true", help="Show what agents would be installed.")
 
-    subparsers.add_parser(
+    install_scripts_parser = subparsers.add_parser(
         "install-scripts-build",
+        parents=[common_parent],
         help="Build standalone install.sh and install.ps1 scripts for agents.",
+    )
+    install_scripts_parser.add_argument(
+        "--dry-run", action="store_true", help="Preview install scripts that would be built without writing files."
     )
 
     provider_parser = subparsers.add_parser("provider", help="Configure shared model/API providers for agent CLIs.")
     provider_subparsers = provider_parser.add_subparsers(dest="subcommand", required=True)
     provider_sync_parser = provider_subparsers.add_parser(
-        "sync", help="Sync a provider backend into supported agent configs."
+        "sync", parents=[common_parent], help="Sync a provider backend into supported agent configs."
     )
     provider_sync_parser.add_argument("provider", choices=["minimax"], help="Provider backend to configure.")
     provider_sync_parser.add_argument(
@@ -209,7 +243,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Manage agent skills and extensions across different agent ecosystems.",
     )
     skills_subparsers = skills_parser.add_subparsers(dest="subcommand", required=True)
-    skills_sync_parser = skills_subparsers.add_parser("sync", help="Synchronize configured skill_specs across agents.")
+    skills_sync_parser = skills_subparsers.add_parser(
+        "sync", parents=[common_parent], help="Synchronize configured skill_specs across agents."
+    )
     skills_sync_parser.add_argument(
         "--check", action="store_true", help="Print planned skill installs without executing."
     )
@@ -228,16 +264,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     skills_view_parser = skills_subparsers.add_parser(
         "view",
+        parents=[common_parent],
         help="List globally available skills through the shared pnpm skills catalog.",
     )
     skills_view_parser.add_argument("--json", action="store_true", help="Request JSON output from the skills catalog.")
     skills_view_parser.add_argument("--check", action="store_true", help="Print planned command without executing.")
-    skills_add_parser = skills_subparsers.add_parser("add", help="Add a shared skill source to common-data.json.")
+    skills_view_parser.add_argument("--dry-run", action="store_true", help="Print planned command without executing.")
+    skills_add_parser = skills_subparsers.add_parser(
+        "add", parents=[common_parent], help="Add a shared skill source to common-data.json."
+    )
     skills_add_parser.add_argument("source", help="Skill source (e.g. vercel-labs/agent-skills).")
     skills_add_parser.add_argument("--sync-now", action="store_true", help="Run agents skills sync after adding.")
     skills_add_parser.add_argument("--check", action="store_true", help="Validate and print changes without writing.")
+    skills_add_parser.add_argument("--dry-run", action="store_true", help="Validate and preview without writing.")
 
-    subparsers.add_parser("status", help="Show status of managed MCP servers.")
+    status_parser = subparsers.add_parser("status", parents=[common_parent], help="Show status of managed MCP servers.")
+    status_parser.add_argument("--dry-run", action="store_true", help="Show MCP server status (read-only).")
 
     return parser
 
@@ -320,15 +362,17 @@ def resolve_exec_command(spec: AgentUpdateSpec, command: list[str]) -> list[str]
     shutil_mod = resolve_collab("shutil", shutil)
     resolved = shutil_mod.which(command[0])
     if resolved:
-        return [resolved, *command[1:]]
+        launcher = windows_launcher(command[0], shutil_mod.which)
+        return [launcher if launcher != command[0] else resolved, *command[1:]]
     if command[0] == "pnpm":
         npm = shutil_mod.which("npm")
         if npm:
-            return [npm, "install", "-g", f"{spec.package}@latest"]
+            launcher = windows_launcher("npm", shutil_mod.which)
+            return [launcher if launcher != "npm" else npm, "install", "-g", f"{spec.package}@latest"]
     return None
 
 
-def cmd_install_scripts_build(repo_root: Path, config: dict[str, Any]) -> int:
+def cmd_install_scripts_build(repo_root: Path, config: dict[str, Any], *, dry_run: bool = False) -> int:
     """Generate standalone ``install-<cmd>.sh`` and ``install-<cmd>.ps1`` scripts."""
     specs = parse_agent_update_specs(config.get("agent_updates", []))
     if not specs:
@@ -336,9 +380,10 @@ def cmd_install_scripts_build(repo_root: Path, config: dict[str, Any]) -> int:
         return 1
 
     install_dir = repo_root / "home" / ".config" / "ooodnakov" / "agents" / "install"
-    install_dir.mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        install_dir.mkdir(parents=True, exist_ok=True)
 
-    print_section("Building Agent Install Scripts")
+    print_section("Building Agent Install Scripts (dry-run)" if dry_run else "Building Agent Install Scripts")
     print_status_line("hint", f"Target: {print_path(install_dir)}")
 
     for spec in specs:
@@ -367,7 +412,8 @@ def cmd_install_scripts_build(repo_root: Path, config: dict[str, Any]) -> int:
             *_script_lines(spec.install_script),
         ]
         sh_path = install_dir / f"install-{spec.command}.sh"
-        write_text_atomic(sh_path, "\n".join(sh_lines) + "\n", mode=0o755)
+        if not dry_run:
+            write_text_atomic(sh_path, "\n".join(sh_lines) + "\n", mode=0o755)
 
         ps1_script = spec.install_script_ps or spec.install_script
         ps_msg = message
@@ -381,13 +427,16 @@ def cmd_install_scripts_build(repo_root: Path, config: dict[str, Any]) -> int:
             *_script_lines(ps1_script),
         ]
         ps1_path = install_dir / f"install-{spec.command}.ps1"
-        write_text_atomic(ps1_path, "\n".join(ps1_lines) + "\n")
+        if not dry_run:
+            write_text_atomic(ps1_path, "\n".join(ps1_lines) + "\n")
 
-        print_status_line("ok", f"{spec.name} ({spec.command})")
+        label = f"Plan: {spec.name} ({spec.command})" if dry_run else f"{spec.name} ({spec.command})"
+        print_status_line("ok", label)
         count += 1
 
     print_spacer()
-    print_status_line("info", f"Summary: built install scripts for {count} agents.")
+    verb = "would build" if dry_run else "built"
+    print_status_line("info", f"Summary: {verb} install scripts for {count} agents.")
     return 0
 
 
@@ -542,10 +591,12 @@ def cmd_install(
 
 def get_command_version(command: str) -> str | None:
     """Return ``<command> --version`` output or ``None`` if unavailable."""
+    shutil_mod = resolve_collab("shutil", shutil)
     subprocess_mod = resolve_collab("subprocess", subprocess)
+    executable = windows_launcher(command, shutil_mod.which)
     try:
         result = subprocess_mod.run(
-            [command, "--version"],
+            [executable, "--version"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -554,18 +605,20 @@ def get_command_version(command: str) -> str | None:
         )
         if result.returncode == 0:
             return result.stdout.strip()
-    except (subprocess.SubprocessError, FileNotFoundError):
+    except (subprocess.SubprocessError, OSError):
         pass
     return None
 
 
 def get_runner_bin_dir(runner: str) -> str | None:
     """Return the global binary directory for ``runner`` when supported."""
+    shutil_mod = resolve_collab("shutil", shutil)
     subprocess_mod = resolve_collab("subprocess", subprocess)
     if runner == "pnpm":
+        executable = windows_launcher("pnpm", shutil_mod.which)
         try:
             result = subprocess_mod.run(
-                ["pnpm", "bin", "-g"],
+                [executable, "bin", "-g"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -574,7 +627,7 @@ def get_runner_bin_dir(runner: str) -> str | None:
             )
             if result.returncode == 0:
                 return result.stdout.strip()
-        except (subprocess.SubprocessError, FileNotFoundError):
+        except (subprocess.SubprocessError, OSError):
             pass
     return None
 
@@ -755,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
                 cfg,
                 name=args.name,
                 json_payload=args.json_payload,
-                check_only=args.check,
+                check_only=args.check or args.dry_run,
                 sync_now=args.sync_now,
                 allow_multi=args.multi,
                 preview=args.preview,
@@ -788,7 +841,7 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
         )
     if args.command == "install-scripts-build":
-        return cmd_install_scripts_build(root, cfg)
+        return cmd_install_scripts_build(root, cfg, dry_run=args.dry_run)
     if args.command == "skills":
         if args.subcommand == "sync":
             return cmd_skills_sync(
@@ -800,13 +853,13 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
             )
         if args.subcommand == "view":
-            return cmd_skills_view(json_output=args.json, check_only=args.check)
+            return cmd_skills_view(json_output=args.json, check_only=args.check or args.dry_run)
         if args.subcommand == "add":
             return cmd_skills_add(
                 root,
                 cfg,
                 source=args.source,
-                check_only=args.check,
+                check_only=args.check or args.dry_run,
                 sync_now=args.sync_now,
             )
     if args.command == "status":

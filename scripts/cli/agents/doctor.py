@@ -9,6 +9,7 @@ from .config import (
     detect_clis,
     existing_default_path,
     load_common_data,
+    loads_json_lenient,
     parse_agent_clis,
     parse_agent_targets,
 )
@@ -39,7 +40,7 @@ def extract_search_space(path: Path, fmt: str) -> str:
     """Read and normalize an agent config file into a searchable text representation."""
     raw = path.read_text(encoding="utf-8")
     if fmt == "json":
-        obj = json.loads(raw)
+        obj = loads_json_lenient(raw)
         return json.dumps(obj, sort_keys=True)
     if fmt == "toml":
         if tomllib is None:
@@ -80,23 +81,40 @@ def check_common_entries(content: str, common_data: dict[str, Any], fmt: str) ->
     return missing_mcp, missing_skills
 
 
-def check_config_shape(target: AgentConfigTarget, content: str, parsed_obj: dict[str, Any] | None = None) -> list[str]:
+def check_config_shape(
+    target: AgentConfigTarget,
+    content: str,
+    parsed_obj: dict[str, Any] | None = None,
+    *,
+    mcp_content: str | None = None,
+    mcp_parsed_obj: dict[str, Any] | None = None,
+) -> list[str]:
     """Validate structural requirements for an agent config target."""
     issues: list[str] = []
 
-    def has_top_level_key(key: str) -> bool:
-        if parsed_obj is not None:
-            return key in parsed_obj
-        lowered = content.lower()
+    def has_top_level_key(key: str, *, use_mcp_source: bool = False) -> bool:
+        obj = mcp_parsed_obj if use_mcp_source else parsed_obj
+        text = mcp_content if use_mcp_source and mcp_content is not None else content
+        if obj is not None:
+            return key in obj
+        lowered = text.lower()
         key_lower = re.escape(key.lower())
         return bool(re.search(rf'["\']{key_lower}["\']\s*:', lowered) or re.search(rf"\[{key_lower}(?:[.\]])", lowered))
 
-    if target.name == "OpenCode" and not has_top_level_key("mcp"):
-        issues.append('expected top-level "mcp" object')
-    if target.name in {"Antigravity", "Claude Code"} and not has_top_level_key("mcpServers"):
-        issues.append('expected "mcpServers" object')
-    if target.name == "OpenAI Codex CLI" and not has_top_level_key("mcp_servers"):
-        issues.append('expected "mcp_servers" tables')
+    uses_separate_mcp_file = bool(target.mcp_paths and not target.mcp_skip)
+    check_mcp_shape = (not uses_separate_mcp_file) or (mcp_content is not None or mcp_parsed_obj is not None)
+
+    if check_mcp_shape:
+        if target.name == "OpenCode" and not has_top_level_key("mcp", use_mcp_source=uses_separate_mcp_file):
+            issues.append('expected top-level "mcp" object')
+        if target.name in {"Antigravity", "Claude Code"} and not has_top_level_key(
+            "mcpServers", use_mcp_source=uses_separate_mcp_file
+        ):
+            issues.append('expected "mcpServers" object')
+        if target.name == "OpenAI Codex CLI" and not has_top_level_key(
+            "mcp_servers", use_mcp_source=uses_separate_mcp_file
+        ):
+            issues.append('expected "mcp_servers" tables')
     if target.format == "markdown" and target.extra_text_file and AGENT_EXTRA_HEADING not in content:
         issues.append("missing agent-specific instructions section")
     if target.format == "markdown" and target.frontmatter:
@@ -149,6 +167,8 @@ def inspect_agent_configs(
 
         # If mcp_skip is True, MCP is CLI-managed — skip MCP checks
         mcp_file_path: Path | None = None
+        mcp_search_space: str | None = None
+        mcp_parsed_obj: dict[str, Any] | None = None
         if target.mcp_skip:
             missing_mcp = []
         elif target.mcp_paths and not target.mcp_skip:
@@ -158,9 +178,27 @@ def inspect_agent_configs(
                     mcp_file_path = candidate
                     break
             if mcp_file_path:
-                mcp_content = mcp_file_path.read_text(encoding="utf-8")
+                try:
+                    mcp_raw = mcp_file_path.read_text(encoding="utf-8")
+                    mcp_parsed = loads_json_lenient(mcp_raw)
+                    mcp_search_space = json.dumps(mcp_parsed, sort_keys=True)
+                    if isinstance(mcp_parsed, dict):
+                        mcp_parsed_obj = mcp_parsed
+                except Exception as exc:
+                    results.append(
+                        DoctorConfigResult(
+                            target=target,
+                            existing_path=mcp_file_path,
+                            missing_mcp=[],
+                            missing_skills=[],
+                            parse_error=str(exc),
+                            mcp_file_path=mcp_file_path,
+                        )
+                    )
+                    has_failures = True
+                    continue
                 mcp_only_missing, _ = check_common_entries(
-                    mcp_content, {"mcp_servers": common_data.get("mcp_servers", {}), "skills": []}, "json"
+                    mcp_search_space, {"mcp_servers": common_data.get("mcp_servers", {}), "skills": []}, "json"
                 )
                 missing_mcp = mcp_only_missing
             else:
@@ -169,7 +207,7 @@ def inspect_agent_configs(
         parsed_obj: dict[str, Any] | None = None
         if target.format == "json":
             try:
-                parsed = json.loads(existing.read_text(encoding="utf-8"))
+                parsed = loads_json_lenient(existing.read_text(encoding="utf-8"))
                 if isinstance(parsed, dict):
                     parsed_obj = parsed
             except Exception:
@@ -181,7 +219,13 @@ def inspect_agent_configs(
                     parsed_obj = parsed
             except Exception:
                 parsed_obj = None
-        shape_issues = check_config_shape(target, search_space, parsed_obj)
+        shape_issues = check_config_shape(
+            target,
+            search_space,
+            parsed_obj,
+            mcp_content=mcp_search_space,
+            mcp_parsed_obj=mcp_parsed_obj,
+        )
         if missing_mcp or missing_skills or shape_issues:
             has_failures = True
 
@@ -262,7 +306,6 @@ def cmd_doctor(repo_root: Path, config: dict[str, Any], strict_paths: bool, dry_
         missing_clis = [row for row in rows if not row["installed"]]
         for row in missing_clis:
             print_status_line("missing", f"{row['name']} ({row['command']})")
-            dry_failures += 1
         print_spacer()
         print_status_line("info", f"Summary: {dry_failures} checks would fail.")
         return 0

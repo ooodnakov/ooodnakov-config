@@ -518,7 +518,7 @@ Examples:
   oooconf link                         # create/update all manifest links
   oooconf link --dry-run               # preview without making changes""",
         "agents": """\
-Usage: oooconf agents <detect|sync|doctor|install|provider|update|mcp|rtk|skills> [options]
+Usage: oooconf agents <detect|sync|doctor|install|install-scripts-build|provider|update|status|mcp|rtk|skills> [options]
 
 Manage shared AGENTS.md instructions and validate configured agent tooling.
 Subcommands:
@@ -529,7 +529,10 @@ Subcommands:
                          verify managed blocks and default agent config paths
   install [<agent> ...] [--all|--missing] [--check]
                          install missing, selected, or all configured agent CLIs
+  install-scripts-build [--dry-run]
+                         build standalone install.sh and install.ps1 scripts for agents
   update [--check]       update installed agent CLIs (pnpm-based tools use pnpm)
+  status                 show status of managed MCP servers (alias for mcp status)
   provider sync minimax [--check] [--region global|china] [--agents A...] [--select]
                          configure MiniMax-M2.7 backends for Claude Code, OpenCode, and Codex CLI
   mcp sync [--check] [--servers S...] [--select]

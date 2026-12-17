@@ -332,16 +332,19 @@ case "$command" in
       ui_error fail "python3 is required for agents command."
       exit 1
     fi
-    # Subcommands own --dry-run, so forward the hoisted global flag at the end.
-    dry_run_arg=""
+    # Subcommands own --dry-run and --all, so forward the hoisted global flags at the end.
+    agents_flags=()
+    if [ "$all_deps_requested" -eq 1 ]; then
+      agents_flags+=(--all)
+    fi
     if [ "$dry_run_requested" -eq 1 ]; then
       if [ "$#" -eq 0 ]; then
         ui_error fail "--dry-run is not supported for agents"
         exit 1
       fi
-      dry_run_arg="--dry-run"
+      agents_flags+=(--dry-run)
     fi
-    exec "$(command -v env)" OOODNAKOV_REPO_ROOT="$REPO_ROOT" python3 "$AGENTS_TOOL" --repo-root "$REPO_ROOT" "$@" $dry_run_arg
+    exec "$(command -v env)" OOODNAKOV_REPO_ROOT="$REPO_ROOT" python3 "$AGENTS_TOOL" --repo-root "$REPO_ROOT" "$@" ${agents_flags[@]+"${agents_flags[@]}"}
     ;;
   fleet)
     if [ "$#" -eq 0 ]; then

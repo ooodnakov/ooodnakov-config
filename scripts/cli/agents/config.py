@@ -93,11 +93,31 @@ def read_json(repo_root: Path, relative_path: str) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+_JSONC_COMMENT_PATTERN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*.*?\*/', flags=re.DOTALL)
+_JSONC_TRAILING_COMMA_PATTERN = re.compile(r'"(?:\\.|[^"\\])*"|,(\s*[}\]])')
+
+
+def loads_json_lenient(raw: str) -> Any:
+    """Parse strict JSON, falling back to JSONC (comments and trailing commas)."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        stripped = _JSONC_COMMENT_PATTERN.sub(
+            lambda m: m.group(0) if m.group(0).startswith('"') else "",
+            raw,
+        )
+        stripped = _JSONC_TRAILING_COMMA_PATTERN.sub(
+            lambda m: m.group(0) if m.group(0).startswith('"') else m.group(1),
+            stripped,
+        )
+        return json.loads(stripped)
+
+
 def read_json_file_or_empty(path: Path) -> dict[str, Any]:
     """Read a JSON object from ``path``, returning ``{}`` when absent."""
     if not path.exists():
         return {}
-    parsed = json.loads(path.read_text(encoding="utf-8").strip() or "{}")
+    parsed = loads_json_lenient(path.read_text(encoding="utf-8").strip() or "{}")
     if not isinstance(parsed, dict):
         raise ValueError(f"expected JSON object in {path}")
     return parsed
