@@ -7,7 +7,10 @@ import difflib
 import getpass
 import os
 import shlex
+import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,9 +19,83 @@ if str(SCRIPTS_CLI_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_CLI_DIR))
 
 import bitwarden_cli as bw_cli  # noqa: E402
-from cli_ui import bullet, section, spacer, status  # noqa: E402
+import cli_ui  # noqa: E402
+from cli_ui import bullet, colorize, kv, section_fancy, separator, spacer, status  # noqa: E402
 from cli_ui import path as ui_path  # noqa: E402
 from private_files import ensure_private_directory, write_private_atomic  # noqa: E402
+
+SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+ASCII_SPINNER_FRAMES = ("|", "/", "-", "\\")
+_NERD_UNLOCKED = "\U000f033f"
+_NERD_LOCKED = "\U000f033e"
+_NERD_KEY = "\U000f0306"
+
+
+def _glyph(nerd: str, fallback: str) -> str:
+    if cli_ui.supports_nerd_font_output() and cli_ui.can_encode(nerd):
+        return nerd
+    return fallback
+
+
+class _StepSpinner:
+    """Transient braille spinner on interactive terminals during network calls."""
+
+    def __init__(self, label: str) -> None:
+        self._label = label
+        self._stream = cli_ui.console_stream()
+        self._interactive = bool(getattr(self._stream, "isatty", lambda: False)())
+        self._frames = SPINNER_FRAMES if cli_ui.can_encode(SPINNER_FRAMES[0]) else ASCII_SPINNER_FRAMES
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._frame = 0
+
+    def __enter__(self) -> _StepSpinner:
+        if self._interactive:
+            self._thread = threading.Thread(target=self._run, name="secrets-spinner", daemon=True)
+            self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1)
+            self._stream.write("\r\x1b[K")
+            self._stream.flush()
+
+    def _run(self) -> None:
+        while not self._stop.wait(0.08):
+            frame = self._frames[self._frame % len(self._frames)]
+            self._frame += 1
+            text = f"{colorize(frame, 'hint')} {colorize(self._label, 'muted')}"
+            self._stream.write(f"\r{text}\x1b[K")
+            self._stream.flush()
+
+
+def _format_vault_badge(vault_status: str, storage: str | None = None) -> tuple[str, str]:
+    """Return (role, formatted label) for a vault status string."""
+    storage_part = f" {colorize(f'({storage} storage)', 'muted')}" if storage else ""
+    if vault_status == "unlocked":
+        badge = _glyph(_NERD_UNLOCKED, "unlocked")
+        label = f"{badge} unlocked" if badge != "unlocked" else "unlocked"
+        return "ok", f"{colorize(label, 'ok', bold=True)}{storage_part}"
+    if vault_status == "locked":
+        badge = _glyph(_NERD_LOCKED, "locked")
+        label = f"{badge} locked" if badge != "locked" else "locked"
+        return "warn", f"{colorize(label, 'warn', bold=True)}{storage_part}"
+    return "warn", f"{colorize(vault_status, 'warn', bold=True)}{storage_part}"
+
+
+def _format_bw_ref(value: str) -> str:
+    """Highlight bw:// selector while dimming the UUID."""
+    prefix = "bw://item/"
+    if not value.startswith(prefix):
+        return colorize(value, "info")
+    remainder = value[len(prefix) :]
+    if "/" not in remainder:
+        return colorize(value, "muted")
+    item_id, selector = remainder.split("/", 1)
+    return f"{colorize(prefix + item_id + '/', 'muted')}{colorize(selector, 'info')}"
+
 
 DEFAULT_TEMPLATE_RELATIVE_PATH = Path("home/.config/ooodnakov/secrets/env.template")
 DEFAULT_CONFIG_RELATIVE_PATH = Path(".config/ooodnakov")
@@ -382,6 +459,8 @@ def render_ps1(resolved_entries: list[tuple[str, str]], backend: str, template_p
 def resolve_entries_for_sync(entries: list[SecretEntry], backend: str) -> list[tuple[str, str]]:
     # Pre-fetch all needed Bitwarden items in a single batch call.
     cache: dict[str, dict] = {}
+    fetched_count = 0
+    started = time.monotonic()
     if backend == "bw":
         item_ids = set()
         references_by_item_id: dict[str, list[str]] = {}
@@ -395,17 +474,25 @@ def resolve_entries_for_sync(entries: list[SecretEntry], backend: str) -> list[t
                     pass  # will error during resolution with proper context
         if item_ids:
             total_ids = len(item_ids)
-            status("hint", f"Fetching {total_ids} Bitwarden item(s) in batch...")
-            cache = bw_cli.fetch_items(item_ids)
+            with _StepSpinner(f"Syncing {total_ids} Bitwarden item(s) from vault..."):
+                cache = bw_cli.fetch_items(item_ids)
             missing_item_ids = item_ids - set(cache.keys())
             if missing_item_ids:
                 raise RuntimeError(format_missing_bw_references(missing_item_ids, references_by_item_id))
+            fetched_count = total_ids
 
     resolved_entries: list[tuple[str, str]] = []
-    total = len(entries)
-    for index, entry in enumerate(entries, start=1):
-        status("hint", f"Resolving {index}/{total}: {entry.key}")
+    for entry in entries:
         resolved_entries.append((entry.key, resolve_value(entry, backend, cache)))
+
+    elapsed = time.monotonic() - started
+    count_text = colorize(str(len(resolved_entries)), "info", bold=True)
+    if fetched_count:
+        items_text = colorize(str(fetched_count), "info", bold=True)
+        timing = colorize(f"({elapsed:.2f}s)", "muted")
+        status("ok", f"Fetched {items_text} Bitwarden item(s) and resolved {count_text} variable(s) {timing}")
+    else:
+        status("ok", f"Resolved {count_text} variable(s)")
     return resolved_entries
 
 
@@ -444,64 +531,138 @@ def sync_command(args: argparse.Namespace, repo_root: Path) -> int:
     zsh_path = local_root / "env.zsh"
     ps1_path = local_root / "env.ps1"
 
-    section("Secrets Sync")
-    status("info", f"Template: {ui_path(template_path)}")
-    status("info", f"Backend: {args.backend}")
-    status("info", f"Targets: {ui_path(zsh_path)}, {ui_path(ps1_path)}")
+    title = "Secrets Sync (dry-run)" if args.dry_run else "Secrets Sync"
+    section_fancy("secrets", title)
+    kv("Template", ui_path(template_path))
+    kv("Backend", f"{args.backend} {colorize('(native)', 'muted')}")
+    kv("Targets", f"{ui_path(zsh_path)}{colorize(', ', 'muted')}{ui_path(ps1_path)}")
+    spacer()
 
     resolved_entries = resolve_entries_for_sync(entries, args.backend)
     zsh_content = render_zsh(resolved_entries, args.backend, template_path)
     ps1_content = render_ps1(resolved_entries, args.backend, template_path)
 
     if args.dry_run:
-        bullet(f"Backend: {args.backend}")
-        bullet(f"Template: {ui_path(template_path)}")
         bullet(f"Would render: {ui_path(zsh_path)}")
         bullet(f"Would render: {ui_path(ps1_path)}")
+        separator()
         status("ok", "Dry run complete.")
         return 0
 
     ensure_private_directory(local_root)
     zsh_status = write_file(zsh_path, zsh_content, args.force)
     ps1_status = write_file(ps1_path, ps1_content, args.force)
-    status("ok", f"{zsh_status}: {ui_path(zsh_path)}")
-    status("ok", f"{ps1_status}: {ui_path(ps1_path)}")
+    for file_status, target in ((zsh_status, zsh_path), (ps1_status, ps1_path)):
+        role = "ok" if file_status in {"created", "updated"} else "info"
+        badge = colorize(f"{file_status:<9}", role, bold=role == "ok")
+        status(role, f"{badge} {ui_path(target)}")
+    separator()
     status("ok", "Secrets sync complete.")
     return 0
+
+
+_SENSITIVE_LOCAL_FILENAMES = ("env.zsh", "env.ps1", "bw-session", "bw-state.json")
+
+
+def _check_repo_secret_leaks(repo_root: Path) -> list[str]:
+    """Fail only if sensitive local files are tracked by git or unignored in the repo tree."""
+    problems: list[str] = []
+    local_dir = Path.home() / DEFAULT_LOCAL_RELATIVE_PATH
+    is_git_repo = (repo_root / ".git").exists()
+
+    for filename in _SENSITIVE_LOCAL_FILENAMES:
+        rel_path = Path("home/.config/ooodnakov/local") / filename
+        candidate = repo_root / rel_path
+        if not candidate.exists():
+            continue
+
+        if is_git_repo:
+            rel_posix = rel_path.as_posix()
+            tracked = subprocess.run(
+                ["git", "-C", str(repo_root), "ls-files", "--error-unmatch", "--", rel_posix],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if tracked.returncode == 0:
+                problems.append(f"plaintext secret file is tracked by git: {rel_posix}")
+                continue
+            ignored = subprocess.run(
+                ["git", "-C", str(repo_root), "check-ignore", "-q", "--", rel_posix],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if ignored.returncode != 0:
+                problems.append(f"plaintext secret file in repo tree is not gitignored: {rel_posix}")
+            continue
+
+        # Outside a git repo (e.g. synthetic test tree), allow the file only when it is the
+        # exact same symlinked path as `~/.config/ooodnakov/local/<filename>`.
+        expected_local = local_dir / filename
+        try:
+            same_file = expected_local.exists() and candidate.resolve() == expected_local.resolve()
+        except OSError:
+            same_file = False
+        if not same_file:
+            problems.append(f"plaintext local env file is present in the repo tree: {candidate}")
+
+    return problems
 
 
 def doctor_command(args: argparse.Namespace, repo_root: Path) -> int:
     template_path = resolve_template_path(repo_root, args.template)
     problems: list[str] = []
 
-    if not template_path.is_file():
-        problems.append(f"missing tracked template: {template_path}")
+    section_fancy("doctor", "Secrets Doctor")
+    kv("Template", ui_path(template_path))
+    kv("Backend", f"{args.backend} {colorize('(native)', 'muted')}")
+    spacer()
 
-    tracked_local_paths = [
-        repo_root / "home/.config/ooodnakov/local/env.zsh",
-        repo_root / "home/.config/ooodnakov/local/env.ps1",
-    ]
-    for tracked_path in tracked_local_paths:
-        if tracked_path.exists():
-            problems.append(f"plaintext local env file is present in the repo tree: {tracked_path}")
+    if not template_path.is_file():
+        problem = f"missing tracked template: {template_path}"
+        problems.append(problem)
+        status("fail", problem)
+    else:
+        status("ok", f"Template readable: {ui_path(template_path)}")
+
+    leak_problems = _check_repo_secret_leaks(repo_root)
+    if leak_problems:
+        for problem in leak_problems:
+            problems.append(problem)
+            status("fail", problem)
+    else:
+        status("ok", "Git tree is clean (no tracked or unignored secret files)")
 
     if args.backend == "bw":
-        problems.extend(check_bw_status())
+        bw_problems = check_bw_status()
+        if bw_problems:
+            for problem in bw_problems:
+                problems.append(problem)
+                status("fail", problem)
+        else:
+            vault_state = bw_cli.status()
+            role, badge = _format_vault_badge(str(vault_state.get("status", "unknown")), vault_state.get("storage"))
+            server_url = vault_state.get("serverUrl") or resolve_default_bw_server()
+            sep = _glyph("·", "-")
+            server_part = f" {colorize(sep, 'muted')} {colorize(server_url, 'muted')}" if server_url else ""
+            status(role, f"Vault: {badge}{server_part}")
 
     local_root = Path.home() / DEFAULT_LOCAL_RELATIVE_PATH
     for local_path in (local_root / "env.zsh", local_root / "env.ps1"):
         if not local_path.exists():
-            problems.append(f"local rendered env file is missing: {local_path}")
-
-    if problems:
-        for problem in problems:
+            problem = f"local rendered env file is missing: {local_path}"
+            problems.append(problem)
             status("fail", problem)
+        else:
+            status("ok", f"Synced file present: {ui_path(local_path)}")
+
+    separator()
+    if problems:
+        status("fail", f"Secrets doctor found {len(problems)} issue(s).")
         return 1
 
-    section("Secrets Doctor")
     status("ok", "Secrets doctor passed.")
-    status("info", f"Template: {ui_path(template_path)}")
-    status("info", f"Backend: {args.backend}")
     return 0
 
 
@@ -528,6 +689,7 @@ def unlock_after_login() -> bool:
 
 
 def login_command(args: argparse.Namespace) -> int:
+    section_fancy("lock", "Secrets Login")
     if getattr(args, "client_secret", None):
         status(
             "warn",
@@ -644,6 +806,7 @@ def prompt_login_method(default_method: str) -> str:
 def unlock_command(args: argparse.Namespace) -> int:
     should_persist = bool(args.password) or (not args.explicit_shell and not args.explicit_raw)
     if should_persist:
+        section_fancy("lock", "Secrets Unlock")
         password = args.password
         if password is None:
             try:
@@ -720,23 +883,51 @@ def list_command(args: argparse.Namespace, repo_root: Path) -> int:
         status("info", "No secrets defined in template.")
         return 0
 
-    section("Secrets List")
-    status("info", f"Template: {ui_path(template_path)}")
+    section_fancy("secrets", "Secrets List")
+    kv("Template", ui_path(template_path))
+    kv("Entries", colorize(str(len(entries)), "info", bold=True))
     spacer()
 
+    cache: dict[str, dict] | None = None
+    if args.resolved and args.backend == "bw":
+        item_ids: set[str] = set()
+        for entry in entries:
+            if entry.value.startswith("bw://"):
+                try:
+                    item_id, _ = bw_cli.parse_reference(entry.value)
+                    item_ids.add(item_id)
+                except (ValueError, RuntimeError):
+                    pass
+        if item_ids:
+            try:
+                with _StepSpinner(f"Resolving {len(item_ids)} Bitwarden item(s)..."):
+                    cache = bw_cli.fetch_items(item_ids)
+            except (RuntimeError, ValueError):
+                cache = None
+
+    key_glyph = _glyph(_NERD_KEY, "-")
+    plain_glyph = cli_ui.icon("bullet")
+    eq = colorize("=", "muted")
     for entry in entries:
         is_bw_ref = entry.value.startswith("bw://")
+        key_rendered = colorize(entry.key, "info", bold=True)
         if args.resolved and is_bw_ref:
             try:
-                resolved = resolve_value(entry, args.backend)
+                resolved = resolve_value(entry, args.backend, cache)
                 masked = "*" * min(len(resolved), 12)
-                print(f"{entry.key}={masked}  (resolved)")
+                print(
+                    f"  {colorize(cli_ui.icon('ok'), 'ok', bold=True)} "
+                    f"{key_rendered}{eq}{colorize(masked, 'ok')}  {colorize('(resolved)', 'muted')}"
+                )
             except (RuntimeError, ValueError) as exc:
-                print(f"{entry.key}=<error>  ({exc})")
+                print(
+                    f"  {colorize(cli_ui.icon('fail'), 'fail', bold=True)} "
+                    f"{key_rendered}{eq}{colorize('<error>', 'fail')}  {colorize(f'({exc})', 'muted')}"
+                )
         elif is_bw_ref:
-            print(f"{entry.key}={entry.value}")
+            print(f"  {colorize(key_glyph, 'hint')} {key_rendered}{eq}{_format_bw_ref(entry.value)}")
         else:
-            print(f"{entry.key}={entry.value}")
+            print(f"  {colorize(plain_glyph, 'muted')} {key_rendered}{eq}{colorize(entry.value, 'muted')}")
 
     return 0
 
@@ -755,48 +946,56 @@ def status_command(args: argparse.Namespace, repo_root: Path) -> int:
     template_mtime = template_path.stat().st_mtime
     problems: list[str] = []
 
-    section("Secrets Status")
-    status("info", f"Template: {ui_path(template_path)}")
-    status("info", f"Backend: {os.environ.get('OOODNAKOV_SECRETS_BACKEND', 'bw')}")
+    section_fancy("status", "Secrets Status")
+    kv("Template", ui_path(template_path))
+    kv("Backend", f"{os.environ.get('OOODNAKOV_SECRETS_BACKEND', 'bw')} {colorize('(native)', 'muted')}")
     spacer()
 
     for local_path in (zsh_path, ps1_path):
         if not local_path.exists():
-            status("fail", f"{ui_path(local_path)}: missing")
+            status("fail", f"{ui_path(local_path)}: {colorize('missing', 'fail', bold=True)}")
             problems.append(f"{local_path.name} is not synced")
         else:
             local_mtime = local_path.stat().st_mtime
             if local_mtime < template_mtime:
-                status("warn", f"{ui_path(local_path)}: stale (template updated after last sync)")
+                status(
+                    "warn",
+                    f"{ui_path(local_path)}: {colorize('stale', 'warn', bold=True)} "
+                    f"{colorize('(template updated after last sync)', 'muted')}",
+                )
                 problems.append(f"{local_path.name} is stale")
             else:
-                status("ok", f"{ui_path(local_path)}: up to date")
+                status("ok", f"{ui_path(local_path)}: {colorize('up to date', 'ok', bold=True)}")
 
     vault_unlocked = False
     try:
         vault_state = bw_cli.status()
-        vault_status = vault_state.get("status", "unknown")
+        vault_status = str(vault_state.get("status", "unknown"))
         storage = vault_state.get("storage")
-        storage_suffix = f" ({storage} storage)" if storage else ""
+        role, badge = _format_vault_badge(vault_status, storage)
+        server_url = vault_state.get("serverUrl") or resolve_default_bw_server()
+        sep = _glyph("·", "-")
+        server_part = f" {colorize(sep, 'muted')} {colorize(server_url, 'muted')}" if server_url else ""
         if vault_status == "unlocked":
             vault_unlocked = True
-            status("info", f"Vault status: {vault_status}{storage_suffix}")
+            status("ok", f"Vault: {badge}{server_part}")
         elif vault_status == "locked":
-            status("warn", f"Vault status: {vault_status}{storage_suffix}")
+            status("warn", f"Vault: {badge}{server_part}")
             problems.append("Vault is locked. Run `oooconf secrets unlock`.")
         else:
-            status("warn", f"Vault status: {vault_status}")
+            status(role, f"Vault: {badge}{server_part}")
     except RuntimeError as exc:
         status("fail", f"Vault status: error checking ({exc})")
         problems.append(f"Vault status check failed: {exc}")
 
     spacer()
     if problems:
-        section("Issues")
+        section_fancy("doctor", "Issues")
         for problem in problems:
             bullet(problem)
         return 1
 
+    separator()
     if vault_unlocked:
         status("ok", "All synced and unlocked.")
     else:
@@ -805,6 +1004,7 @@ def status_command(args: argparse.Namespace, repo_root: Path) -> int:
 
 
 def logout_command() -> int:
+    section_fancy("lock", "Secrets Logout")
     lock_result = bw_cli.lock()
     if lock_result != 0:
         return lock_result
@@ -883,6 +1083,13 @@ def remove_command(args: argparse.Namespace, repo_root: Path) -> int:
 def main() -> int:
     args = parse_args()
     repo_root = resolve_repo_root(args.repo_root)
+
+    # Keep `unlock --shell`/`--raw` pure stdout for `eval` / `Invoke-Expression`.
+    machine_output = args.command == "unlock" and (
+        getattr(args, "explicit_shell", False) or getattr(args, "explicit_raw", False)
+    )
+    if not machine_output:
+        cli_ui.enable_console_ui()
 
     try:
         if args.command == "sync":

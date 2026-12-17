@@ -18,7 +18,8 @@ if str(SCRIPTS_CLI_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_CLI_DIR))
 
 import bitwarden_cli as bw_cli  # noqa: E402
-from cli_ui import error, status  # noqa: E402
+import cli_ui  # noqa: E402
+from cli_ui import colorize, error, section_fancy, status  # noqa: E402
 from cli_ui import path as ui_path  # noqa: E402
 
 START = "# --- LOCAL OVERRIDES START ---"
@@ -124,6 +125,7 @@ def main() -> int:
     if argv and argv[0] == "help":
         argv[0] = "--help"
     args = parser().parse_args(argv)
+    cli_ui.enable_console_ui()
     try:
         key, value, upload = (
             prompt_missing(args) if args.key is None or args.value is None else (args.key, args.value, args.secrets)
@@ -136,10 +138,12 @@ def main() -> int:
         local = Path(args.config_home).expanduser() / "ooodnakov" / "local"
         write_override(local / "env.zsh", key, f"export {key}={shlex.quote(value)}")
         write_override(local / "env.ps1", key, powershell_assignment(key, value))
-        status("ok", f"Updated {key} in {ui_path(local / 'env.zsh')} and {ui_path(local / 'env.ps1')}")
+        section_fancy("env", "Environment")
+        key_label = colorize(key, "info", bold=True)
+        status("ok", f"Updated {key_label} in {ui_path(local / 'env.zsh')} and {ui_path(local / 'env.ps1')}")
         if upload:
             item_id = upload_to_bitwarden(key, value)
-            status("ok", f"Uploaded {key} to Bitwarden item {item_id}")
+            status("ok", f"Uploaded {key_label} to Bitwarden item {colorize(item_id, 'muted')}")
         return 0
     except (ValueError, OSError, bw_cli.BitwardenError) as exc:
         error("fail", f"oooconf env: {exc}")

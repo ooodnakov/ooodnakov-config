@@ -339,11 +339,11 @@ switch ($command) {
         Invoke-SetupCommand -SetupCommand "completions" -SupportsDryRun -RemainingArgs $remaining
     }
     "secrets" {
-        Run-Python -ScriptPath $RenderSecretsScript -ScriptArgs (@("--repo-root", $RepoRoot) + $remaining)
+        Invoke-PythonInteractive -ScriptPath $RenderSecretsScript -ScriptArgs (@("--repo-root", $RepoRoot) + $remaining)
     }
     "env" {
         Assert-NoDryRun -CommandName "env"
-        Run-Python -ScriptPath $EnvToolScript -ScriptArgs $remaining
+        Invoke-PythonInteractive -ScriptPath $EnvToolScript -ScriptArgs $remaining
     }
     "shell" {
         Invoke-ShellCommand -ShellArgs $remaining

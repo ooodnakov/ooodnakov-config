@@ -224,6 +224,12 @@ def set_ui_override(enabled: bool) -> None:
     _UI_OVERRIDE = enabled
 
 
+def enable_console_ui() -> None:
+    """Honor explicit OOOCONF_UI=console override when stdout is piped with an attached console."""
+    if os.environ.get("OOOCONF_UI", "").lower() == "console" and console_stream() is not sys.stdout:
+        set_ui_override(True)
+
+
 def _ui_stream():
     return console_stream() if _UI_OVERRIDE else sys.stdout
 
@@ -370,6 +376,13 @@ def path(value: object, role: str = "info") -> str:
 
 def bullet(message: str) -> None:
     print(f"{colorize(icon('bullet'), 'hint')} {message}")
+
+
+def kv(label: str, value: str, *, width: int = 12, value_role: str | None = None, bold_value: bool = False) -> None:
+    """Render an aligned muted label and value pair."""
+    padded = colorize(f"{label:<{width}}", "muted")
+    rendered = colorize(value, value_role, bold=bold_value) if value_role else value
+    print(f"  {padded} {rendered}")
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")

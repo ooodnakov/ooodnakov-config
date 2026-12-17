@@ -374,3 +374,93 @@ def test_bw_status_login_unlock_logout_and_main_dispatch(
     with pytest.raises(SystemExit) as exit_info:
         render_secrets.parse_args()
     assert exit_info.value.code == 2
+
+
+def test_doctor_allows_gitignored_local_env_and_flags_tracked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import subprocess
+
+    home = _isolate_home(monkeypatch, tmp_path)
+    local_dir = home / ".config/ooodnakov/local"
+    local_dir.mkdir(parents=True)
+    (local_dir / "env.zsh").write_text("export A=1\n", encoding="utf-8")
+    (local_dir / "env.ps1").write_text("$env:A = '1'\n", encoding="utf-8")
+
+    repo = tmp_path / "gitrepo"
+    tpl = repo / render_secrets.DEFAULT_TEMPLATE_RELATIVE_PATH
+    tpl.parent.mkdir(parents=True)
+    tpl.write_text("A=1\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("home/.config/ooodnakov/local/*.zsh\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+
+    monkeypatch.setattr(render_secrets, "check_bw_status", list)
+    monkeypatch.setattr(
+        render_secrets.bw_cli, "status", lambda env=None: {"status": "unlocked", "storage": "keyring", "serverUrl": ""}
+    )
+
+    # Gitignored env.zsh inside repo tree (the normal symlinked layout) must pass doctor.
+    ignored_env = repo / "home/.config/ooodnakov/local/env.zsh"
+    ignored_env.parent.mkdir(parents=True, exist_ok=True)
+    ignored_env.write_text("export A=1\n", encoding="utf-8")
+    assert render_secrets.doctor_command(argparse.Namespace(backend="bw", template=None), repo) == 0
+    capsys.readouterr()
+
+    # Unignored env.ps1 in repo tree must fail doctor.
+    unignored_env = repo / "home/.config/ooodnakov/local/env.ps1"
+    unignored_env.write_text("$env:A = '1'\n", encoding="utf-8")
+    assert render_secrets.doctor_command(argparse.Namespace(backend="bw", template=None), repo) == 1
+    assert "not gitignored" in capsys.readouterr().out
+    unignored_env.unlink()
+
+    # Force-tracked env.zsh must fail doctor even when listed in .gitignore.
+    subprocess.run(["git", "-C", str(repo), "add", "-f", "home/.config/ooodnakov/local/env.zsh"], check=True)
+    assert render_secrets.doctor_command(argparse.Namespace(backend="bw", template=None), repo) == 1
+    assert "tracked by git" in capsys.readouterr().out
+
+
+def test_secrets_nerd_font_output_and_ascii_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = _isolate_home(monkeypatch, tmp_path)
+    repo = tmp_path / "repo_nerd"
+    tpl = repo / render_secrets.DEFAULT_TEMPLATE_RELATIVE_PATH
+    tpl.parent.mkdir(parents=True)
+    tpl.write_text("A=1\nB=bw://item/id-1/password\n", encoding="utf-8")
+
+    local_dir = home / ".config/ooodnakov/local"
+    local_dir.mkdir(parents=True)
+    (local_dir / "env.zsh").write_text("export A=1\n", encoding="utf-8")
+    (local_dir / "env.ps1").write_text("$env:A = '1'\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        render_secrets.bw_cli,
+        "status",
+        lambda env=None: {"status": "unlocked", "storage": "keyring", "serverUrl": "https://vault.example"},
+    )
+    monkeypatch.setattr(render_secrets.cli_ui, "supports_nerd_font_output", lambda: True)
+    monkeypatch.setattr(render_secrets.cli_ui, "can_encode", lambda _text: True)
+    monkeypatch.setattr(render_secrets.cli_ui, "supports_color_output", lambda: False)
+
+    assert render_secrets.status_command(argparse.Namespace(template=None), repo) == 0
+    status_out = capsys.readouterr().out
+    assert render_secrets.cli_ui.COMMAND_ICONS_NERD["status"] in status_out
+    assert render_secrets._NERD_UNLOCKED in status_out
+    assert "─" in status_out
+
+    assert render_secrets.list_command(argparse.Namespace(template=None, resolved=False, backend="bw"), repo) == 0
+    list_out = capsys.readouterr().out
+    assert render_secrets.cli_ui.COMMAND_ICONS_NERD["secrets"] in list_out
+    assert render_secrets._NERD_KEY in list_out
+
+    # unlock --raw stays pure even when Nerd Font output is active
+    monkeypatch.setattr(render_secrets.bw_cli, "unlock_raw", lambda password=None, persist=False: "tok-pure")
+    assert (
+        render_secrets.unlock_command(
+            argparse.Namespace(password=None, shell="sh", raw=True, explicit_shell=False, explicit_raw=True)
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.strip() == "tok-pure"
