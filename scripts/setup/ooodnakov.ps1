@@ -291,7 +291,18 @@ switch ($command) {
         Run-Python -ScriptPath $LifecycleToolScript -ScriptArgs (@("--repo-root", $RepoRoot, "snapshot") + $remaining)
     }
     "tui" {
-        Run-Python -ScriptPath $TuiAppScript -ScriptArgs (@("--repo-root", $RepoRoot) + $remaining)
+        $tuiArgs = @("--repo-root", $RepoRoot) + $remaining
+        $isRedirected = $false
+        try {
+            $isRedirected = [Console]::IsOutputRedirected
+        } catch {
+            $isRedirected = $true
+        }
+        if ($remaining -contains "--list" -or $remaining -contains "-h" -or $remaining -contains "--help" -or $isRedirected) {
+            Run-Python -ScriptPath $TuiAppScript -ScriptArgs $tuiArgs
+        } else {
+            Invoke-PythonInteractive -ScriptPath $TuiAppScript -ScriptArgs $tuiArgs
+        }
     }
     "plan" {
         Run-Python -ScriptPath (Join-Path $RepoRoot "scripts/cli/operation_plan.py") -ScriptArgs (@("--repo-root", $RepoRoot) + $remaining)

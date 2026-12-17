@@ -411,11 +411,22 @@ def test_every_nerd_glyph_exists_in_bundled_meslo_font() -> None:
 
     missing = {
         name: hex(ord(ch))
-        for name, value in tui_app._TUI_GLYPHS_NERD.items()
+        for name, value in {**tui_app._TUI_GLYPHS_NERD, **tui_app._CMD_ICONS_NERD_BMP}.items()
         for ch in value
         if ord(ch) not in codepoints
     }
     assert missing == {}
+    # Every TUI Nerd Font glyph must be BMP (<= 0xFFFF) for windows-curses WCHAR cells.
+    non_bmp = {
+        name: hex(ord(ch))
+        for name, value in {**tui_app._TUI_GLYPHS_NERD, **tui_app._CMD_ICONS_NERD_BMP}.items()
+        for ch in value
+        if ord(ch) > 0xFFFF
+    }
+    assert non_bmp == {}
+    spec = _spec()
+    expected_cmds = {name for name in spec.commands if name != "help"}
+    assert expected_cmds <= set(tui_app._CMD_ICONS_NERD_BMP)
 
 
 def test_glyph_and_frame_selection_nerd_vs_ascii(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -869,8 +880,11 @@ def test_theme_cycling_and_color_init(monkeypatch: pytest.MonkeyPatch) -> None:
 
     fake_curses = SimpleNamespace(
         COLORS=256,
+        COLOR_BLACK=0,
+        COLOR_BLUE=4,
         COLOR_CYAN=6,
         COLOR_GREEN=2,
+        COLOR_MAGENTA=5,
         COLOR_YELLOW=3,
         COLOR_RED=1,
         COLOR_WHITE=7,
@@ -893,9 +907,35 @@ def test_theme_cycling_and_color_init(monkeypatch: pytest.MonkeyPatch) -> None:
     assert tui_app._attr("selected") == fake_curses.A_REVERSE | fake_curses.A_BOLD
     assert tui_app._attr("ok") == fake_curses.color_pair(tui_app._PAIRS["ok"])
 
-    fake_curses.COLORS = 8
-    tui_app._init_colors()
+    # 16-color terminal (e.g. Windows PDCurses) uses distinct ANSI-16 theme roles.
+    fake_curses.COLORS = 16
+    tui_app._init_colors("gruvbox")
     assert tui_app._PAIR_OK is True
+    assert tui_app._LOW_COLOR is False
+
+    # 8-color terminal enables A_DIM for muted/dim roles and survives use_default_colors failure.
+    fake_curses.COLORS = 8
+    fake_curses.use_default_colors = MagicMock(side_effect=RuntimeError("no default"))
+    tui_app._init_colors("default")
+    assert tui_app._PAIR_OK is True
+    assert tui_app._LOW_COLOR is True
+    assert tui_app._attr("muted") == fake_curses.color_pair(tui_app._PAIRS["muted"]) | fake_curses.A_DIM
+
+    # _IN_CURSES enables Nerd Font on win32 and color even when stdout is piped (unless opted out).
+    monkeypatch.setattr(tui_app, "_IN_CURSES", True)
+    monkeypatch.setattr(tui_app.sys, "platform", "win32")
+    monkeypatch.delenv("OOOCONF_ASCII", raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("OOOCONF_COLOR", raising=False)
+    assert tui_app._nerd_enabled() is True
+    assert tui_app._color_allowed() is True
+    monkeypatch.setenv("OOOCONF_ASCII", "1")
+    assert tui_app._nerd_enabled() is False
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert tui_app._color_allowed() is False
+    monkeypatch.setattr(tui_app, "_IN_CURSES", False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("OOOCONF_ASCII", raising=False)
 
     monkeypatch.setattr(tui_app.cli_ui, "supports_color_output", lambda: False)
     tui_app._init_colors()

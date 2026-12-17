@@ -54,6 +54,32 @@ function Run-Python {
     return $output
 }
 
+# Run a Python script attached directly to the interactive console (no stdout/stderr
+# capture), so full-screen curses TUIs keep a real TTY, colors, and Nerd Font glyphs.
+function Invoke-PythonInteractive {
+    param([string]$ScriptPath, [string[]]$ScriptArgs = @())
+
+    $pyprojectPath = Join-Path $RepoRoot "pyproject.toml"
+    if ((Get-Command uv -ErrorAction SilentlyContinue) -and (Test-Path $pyprojectPath)) {
+        & uv run --project $RepoRoot $ScriptPath @ScriptArgs
+        $global:LASTEXITCODE = $LASTEXITCODE
+        return
+    }
+    $pyCmd = if (Get-Command Get-PythonCommand -ErrorAction SilentlyContinue) { Get-PythonCommand } else { $null }
+    if (-not $pyCmd) {
+        foreach ($candidate in @("python3", "python", "py")) {
+            if (Get-Command $candidate -ErrorAction SilentlyContinue) { $pyCmd = $candidate; break }
+        }
+    }
+    if (-not $pyCmd) {
+        Write-UiError -Role fail -Message "Python not found. Install Python 3.8+ or add it to your PATH."
+        $global:LASTEXITCODE = 1
+        return
+    }
+    & $pyCmd $ScriptPath @ScriptArgs
+    $global:LASTEXITCODE = $LASTEXITCODE
+}
+
 function Format-PythonFailure {
     param([string]$Context, [string]$ScriptPath)
 

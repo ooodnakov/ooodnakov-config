@@ -906,9 +906,16 @@ def _group_icon(group_title: str) -> str:
     return _glyph(key_map.get(group_title.upper(), "sitemap"))
 
 
+def _cmd_icon(name: str) -> str:
+    """Command icon safe for curses cells (BMP Nerd Font <= 0xFFFF in Nerd mode)."""
+    if not _nerd_enabled():
+        return cli_ui.COMMAND_ICONS_ASCII.get(name, "[cmd]")
+    return _CMD_ICONS_NERD_BMP.get(name, _glyph("terminal"))
+
+
 def _subcommand_icon(entry: Entry) -> str:
     if len(entry.path) == 1:
-        return cli_ui.cmd_icon(entry.path[0])
+        return _cmd_icon(entry.path[0])
     if not _nerd_enabled():
         return _glyph("folder") if entry.has_children else _glyph("file")
     name = entry.name
@@ -923,7 +930,7 @@ def _subcommand_icon(entry: Entry) -> str:
         "psfzf-git": "delta",
     }
     if name in cmd_backed:
-        return cli_ui.cmd_icon(cmd_backed[name])
+        return _cmd_icon(cmd_backed[name])
     glyph_map = {
         "mcp": "plug",
         "skills": "star",
@@ -1055,6 +1062,43 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
 # Curses rendering (thin shell over the pure state above)
 # --------------------------------------------------------------------------- #
 
+# BMP-only Nerd Font command icons (<= 0xFFFF): single UTF-16 WCHAR so
+# windows-curses (PDCurses) renders every command icon cleanly without surrogates.
+_CMD_ICONS_NERD_BMP: dict[str, str] = {
+    "bootstrap": "\uf135",
+    "install": "\uf019",
+    "deps": "\uf1b2",
+    "update": "\uf021",
+    "doctor": "\uf0f1",
+    "status": "\uf0e4",
+    "snapshot": "\uf030",
+    "plan": "\uf0cb",
+    "apply": "\uf058",
+    "rollback": "\uf0e2",
+    "dry-run": "\uf06e",
+    "version": "\uf02b",
+    "delete": "\uf1f8",
+    "remove": "\uf127",
+    "lock": "\uf023",
+    "update-pins": "\uf08d",
+    "completions": "\uf11c",
+    "link": "\uf0c1",
+    "shell": "\uf120",
+    "color": "\uf1fc",
+    "delta": "\uf1d3",
+    "secrets": "\uf084",
+    "env": "\uf1de",
+    "agents": "\uf085",
+    "fleet": "\uf233",
+    "wm": "\uf2d0",
+    "komorebi": "\uf009",
+    "minimal": "\uf0e7",
+    "tui": "\uf108",
+    "check": "\uf0f1",
+    "preview": "\uf06e",
+    "upgrade": "\uf021",
+}
+
 _TUI_GLYPHS_NERD = {
     "pointer": "\uf105",
     "chevron_down": "\uf107",
@@ -1169,7 +1213,16 @@ _TUI_GLYPHS_ASCII = {
 }
 
 
+_IN_CURSES = False
+
+
 def _nerd_enabled() -> bool:
+    if os.environ.get("OOOCONF_ASCII") == "1":
+        return False
+    if _IN_CURSES and sys.platform == "win32":
+        # windows-curses writes directly via Win32 Unicode Console API (UTF-16),
+        # independent of sys.stdout pipe/codepage state.
+        return True
     return cli_ui.supports_nerd_font_output() and cli_ui.can_encode("\uf105")
 
 
@@ -1194,6 +1247,7 @@ def _frame_chars() -> dict[str, str]:
 
 _PAIR_OK = False
 _PAIRS: dict[str, int] = {}
+_LOW_COLOR = False
 
 # Render role -> palette role from cli_ui.THEME_COLORS.
 _ROLE_COLORS = {
@@ -1227,32 +1281,62 @@ def _palette_roles(palette: dict[str, int] | None = None) -> dict[str, int]:
     }
 
 
+def _ansi16_roles(theme_name: str | None, colors_count: int) -> dict[str, int]:
+    """Theme-aware 8/16-color palette for terminals like Windows PDCurses."""
+    key = (theme_name or os.environ.get("OOOCONF_THEME", "default")).lower()
+    section_map = {
+        "gruvbox": curses.COLOR_YELLOW,
+        "noctalia": curses.COLOR_MAGENTA,
+        "nord": curses.COLOR_CYAN,
+        "catppuccin": curses.COLOR_BLUE,
+        "tokyonight": curses.COLOR_BLUE,
+        "default": curses.COLOR_CYAN,
+    }
+    muted_color = 8 if colors_count >= 16 else curses.COLOR_WHITE
+    return {
+        "section": section_map.get(key, curses.COLOR_CYAN),
+        "info": curses.COLOR_CYAN,
+        "ok": curses.COLOR_GREEN,
+        "warn": curses.COLOR_YELLOW,
+        "fail": curses.COLOR_RED,
+        "muted": muted_color,
+        "hint": curses.COLOR_CYAN,
+    }
+
+
+def _color_allowed() -> bool:
+    mode = os.environ.get("OOOCONF_COLOR", "").lower()
+    if mode in {"0", "false", "never"} or os.environ.get("NO_COLOR") is not None:
+        return False
+    if _IN_CURSES:
+        return True
+    return cli_ui.supports_color_output()
+
+
 def _init_colors(theme_name: str | None = None) -> None:
-    global _PAIR_OK, _PAIRS
+    global _PAIR_OK, _PAIRS, _LOW_COLOR
     _PAIRS = {}
     _PAIR_OK = False
+    _LOW_COLOR = False
     if not _CURSES_AVAILABLE or not curses.has_colors():
         return
-    if not cli_ui.supports_color_output():
+    if not _color_allowed():
         return
     try:
         curses.start_color()
-        curses.use_default_colors()
+        bg = -1
+        try:
+            curses.use_default_colors()
+        except Exception:
+            bg = getattr(curses, "COLOR_BLACK", 0)
         if curses.COLORS < 256:
-            roles = {
-                "section": curses.COLOR_CYAN,
-                "info": curses.COLOR_CYAN,
-                "ok": curses.COLOR_GREEN,
-                "warn": curses.COLOR_YELLOW,
-                "fail": curses.COLOR_RED,
-                "muted": curses.COLOR_WHITE,
-                "hint": curses.COLOR_CYAN,
-            }
+            _LOW_COLOR = curses.COLORS < 16
+            roles = _ansi16_roles(theme_name, curses.COLORS)
         else:
             palette = cli_ui.THEME_COLORS.get(theme_name.lower()) if theme_name else None
             roles = _palette_roles(palette)
         for i, (role, color) in enumerate(roles.items(), start=1):
-            curses.init_pair(i, int(color), -1)
+            curses.init_pair(i, int(color), bg)
             _PAIRS[role] = i
         _PAIR_OK = True
     except Exception:
@@ -1270,7 +1354,11 @@ def _attr(role: str) -> int:
     mapped = _ROLE_COLORS.get(role)
     if _PAIR_OK and mapped in _PAIRS:
         attr = curses.color_pair(_PAIRS[mapped])
-        return attr | bold if role in _BOLD_ROLES else attr
+        if role in _BOLD_ROLES:
+            attr |= bold
+        elif _LOW_COLOR and role in _DIM_ROLES:
+            attr |= getattr(curses, "A_DIM", 0)
+        return attr
     if role in _BOLD_ROLES:
         return bold
     if role in _DIM_ROLES:
@@ -2098,29 +2186,38 @@ def map_platform(platform: str) -> str:
 
 
 def run_tui(spec: CliSpec, repo_root: Path, platform: str) -> int:
+    global _IN_CURSES
     entries = build_entries(spec)
     state = AppState(entries=entries)
     ctx = _Ctx(spec=spec, repo_root=repo_root, platform=platform)
-    while True:
-        try:
-            return curses.wrapper(lambda s: _curses_main(s, ctx, state))
-        except _ExternalRun as external:
-            print(f"\n{_glyph('pointer')} oooconf {external.name}  (in your terminal)\n")
-            env = {**os.environ, "OOOCONF_TUI_INNER": "1"}
-            completed = subprocess.run(external.argv, env=env, check=False)
-            state.status = f"oooconf {external.name} finished (exit {completed.returncode})"
-            if not sys.stdin.isatty():
-                return int(completed.returncode)
+    prev_override = cli_ui._UI_OVERRIDE
+    prev_in_curses = _IN_CURSES
+    cli_ui.set_ui_override(True)
+    _IN_CURSES = True
+    try:
+        while True:
             try:
-                input("\nPress Enter to return to the TUI (Ctrl-C to exit)… ")
-            except (EOFError, KeyboardInterrupt):
-                print()
-                return int(completed.returncode)
-            state.output.clear()
-            state.output_code = None
-            state.output_elapsed = None
-            state.focus = "list"
-            continue
+                return curses.wrapper(lambda s: _curses_main(s, ctx, state))
+            except _ExternalRun as external:
+                print(f"\n{_glyph('pointer')} oooconf {external.name}  (in your terminal)\n")
+                env = {**os.environ, "OOOCONF_TUI_INNER": "1"}
+                completed = subprocess.run(external.argv, env=env, check=False)
+                state.status = f"oooconf {external.name} finished (exit {completed.returncode})"
+                if not sys.stdin.isatty():
+                    return int(completed.returncode)
+                try:
+                    input("\nPress Enter to return to the TUI (Ctrl-C to exit)… ")
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    return int(completed.returncode)
+                state.output.clear()
+                state.output_code = None
+                state.output_elapsed = None
+                state.focus = "list"
+                continue
+    finally:
+        _IN_CURSES = prev_in_curses
+        cli_ui.set_ui_override(prev_override)
 
 
 def main(argv: list[str] | None = None) -> int:
