@@ -612,12 +612,16 @@ Examples:
         "secrets": f"""\
 Usage: oooconf secrets <sync|doctor|list|status|login|unlock|logout|add|remove> [options]
 
-Render or validate local secret env files from the tracked template.
+Render or validate local secret env files from the tracked template using the
+built-in Python Bitwarden/Vaultwarden client. Credentials and unlocked keys are
+stored in the OS keyring (falling back to ~/.config/ooodnakov/local/bw-state.json
+with 0600 permissions), so sync refreshes tokens automatically without repeated
+unlocks.
 Examples:
-  oooconf secrets                      # show current sync/session status
-  oooconf secrets login                # choose login method, then unlock prompt
+  oooconf secrets                      # show current sync/vault status
+  oooconf secrets login                # configure server, log in, and unlock vault
   oooconf secrets login --method apikey
-  oooconf secrets unlock               # prompt for password and save session
+  oooconf secrets unlock               # unlock and persist vault keys
   oooconf secrets unlock 'your-password'
 {secrets_unlock_example}
   oooconf secrets sync
@@ -634,7 +638,8 @@ Examples:
   oooconf secrets remove GITHUB_TOKEN
 Environment overrides:
   OOODNAKOV_SECRETS_BACKEND
-  OOODNAKOV_BW_SERVER""",
+  OOODNAKOV_BW_SERVER
+  OOODNAKOV_KEYRING               set to "off" to force 0600 bw-state.json storage""",
         "env": """\
 Usage: oooconf env [KEY VALUE] [--secrets]
 

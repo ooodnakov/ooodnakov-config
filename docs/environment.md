@@ -80,8 +80,7 @@ Examples live in [`home/.config/ooodnakov/local`](../home/.config/ooodnakov/loca
 
 To sync shared secrets across machines, keep Bitwarden references in the tracked template and render local plaintext files on each machine:
 
-- `oooconf secrets login` (prompts for login type)
-- `eval "$(oooconf secrets unlock --shell zsh)"`
+- `oooconf secrets login` (configure server, choose `apikey` or `password` login, and unlock)
 - `oooconf secrets sync`
 - `oooconf secrets sync --dry-run`
 - `oooconf secrets doctor`
@@ -91,7 +90,9 @@ The generated files stay local and ignored:
 - `~/.config/ooodnakov/local/env.zsh`
 - `~/.config/ooodnakov/local/env.ps1`
 
-The tracked template supports plain shared values and `bw://item/<item-id>/...` references. The current backend is `Bitwarden CLI` via `bw`, intended for a self-hosted Vaultwarden server such as `https://vault.example.com` (resolved from `OOODNAKOV_BW_SERVER`, `{DATA_HOME}/ooodnakov-config/bw-server`, or `~/.config/ooodnakov/local/bw-server`).
+The tracked template supports plain shared values and `bw://item/<item-id>/...` references. Secrets are fetched and decrypted by the built-in Python Bitwarden/Vaultwarden client (`cryptography`, `argon2-cffi`, `keyring` — no external `bw` CLI binary is required). It supports both self-hosted Vaultwarden servers such as `https://vault.example.com` (resolved from `OOODNAKOV_BW_SERVER`, `{DATA_HOME}/ooodnakov-config/bw-server`, or `~/.config/ooodnakov/local/bw-server`) and official Bitwarden cloud (`https://vault.bitwarden.com` / `.eu`).
+
+Credentials, refresh tokens, and unlocked vault keys are persisted in the OS keyring (service `ooodnakov-config.bitwarden`), so once logged in, `oooconf secrets sync` refreshes access tokens automatically without repeated unlocks. On headless systems where no OS keyring is available — or when `OOODNAKOV_KEYRING=off` (`0`, `false`, `no`, `disabled`) is set — state falls back automatically to an ignored `0600` file at `~/.config/ooodnakov/local/bw-state.json`.
 
 Typical Unix flow:
 
@@ -100,7 +101,6 @@ oooconf install
 oooconf secrets login
 # or explicitly:
 oooconf secrets login --method apikey
-eval "$(oooconf secrets unlock --shell zsh)"
 oooconf secrets sync
 ```
 
@@ -111,11 +111,12 @@ oooconf install
 oooconf secrets login
 # or explicitly:
 oooconf secrets login --method apikey
-oooconf secrets unlock --shell pwsh | Invoke-Expression
 oooconf secrets sync
 ```
 
-For non-interactive or automated setups, you can skip the login/unlock step entirely by setting these environment variables before running `oooconf secrets sync`:
+If you need to re-unlock manually (or export a `BW_SESSION` override for a single shell), `oooconf secrets unlock` unlocks and persists keys in the keyring/state store; `--raw` prints the base64 64-byte symmetric key and `--shell zsh|bash|sh|pwsh` emits a `BW_SESSION` assignment.
+
+For non-interactive or automated setups, you can skip `login`/`unlock` entirely by setting these environment variables before running `oooconf secrets sync`:
 
 ```bash
 export BW_CLIENTID="user.xxx"
@@ -124,7 +125,7 @@ export BW_PASSWORD="your-vault-password"
 oooconf secrets sync
 ```
 
-The sync will auto-unlock the vault, create missing local env files if needed, and render them without any manual interaction.
+The sync authenticates and derives vault keys in memory, creates missing local env files if needed, and renders them without any manual interaction or stored state.
 
 ## Local overrides
 

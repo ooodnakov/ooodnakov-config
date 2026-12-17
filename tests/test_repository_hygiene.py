@@ -18,6 +18,7 @@ RUNTIME_FILENAMES = frozenset(
     {
         ".zsh_history",
         "bw-session",
+        "bw-state.json",
         "errors.log",
         "mcp-cache.json",
         "mcp-npx-cache.json",

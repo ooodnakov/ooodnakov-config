@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-11-17T19:39:59+00:00",
+  "generated_at_utc": "2026-12-17T22:32:08+00:00",
   "source": "scripts/optional-deps.toml",
   "dependencies": [
     {
@@ -211,18 +211,6 @@
       "version": "0.12.2",
       "asset": "nvim-win64.zip",
       "sha256": "23fe150edbcc976eabe55092e1e9d2e5e237afde69553d170e936f776b405d53"
-    },
-    {
-      "dependency": "bw",
-      "version": "2026.10.1",
-      "asset": "bw-linux-2026.10.1.zip",
-      "sha256": "eb09c3715291c21cf744819b873a255c1247b1b8b45bae138621a644ec7ad8f5"
-    },
-    {
-      "dependency": "bw",
-      "version": "2026.10.1",
-      "asset": "bw-windows-2026.10.1.zip",
-      "sha256": "5043129ffbad5fa494b387ccd5e14e19ec9411b3dfc7f75c276aadc9f070e7f1"
     },
     {
       "dependency": "node",

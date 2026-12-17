@@ -44,16 +44,6 @@ provides = ["gum"]
 argv = ["gum", "completion", "zsh"]
 
 [[tools]]
-key = "bw"
-binary = "bw"
-description = "Bitwarden CLI"
-
-[[tools.zsh]]
-output = "_bw"
-provides = ["bw"]
-argv = ["bw", "completion", "--shell", "zsh"]
-
-[[tools]]
 key = "glow"
 binary = "glow"
 description = "Glow markdown viewer"

@@ -75,13 +75,13 @@ Operational examples remain hand-authored in `README.md` and the platform-native
 | `oooconf fleet sync` | preflight, stash, pull, push, and re-link on SSH hosts with live progress, repairing unfinished hosts on request | linux, macos, windows | `oooconf.fleet.sync` | `--all`, `--repo-path`, `--branch`, `--jobs`, `--resolve`, `--no-push`, `--format`, `--dry-run`, `-h`, `--help` |
 | `oooconf secrets` | sync or validate local secret env files | linux, macos, windows | `oooconf.secrets` | — |
 | `oooconf secrets login` | log in to Bitwarden/Vaultwarden and unlock the vault | linux, macos, windows | `oooconf.secrets.login` | `--server`, `--method`, `--client-id`, `--client-secret` |
-| `oooconf secrets unlock` | unlock and print session exports | linux, macos, windows | `oooconf.secrets.unlock` | `--shell`, `--raw` |
+| `oooconf secrets unlock` | unlock vault and persist keys (or emit BW_SESSION) | linux, macos, windows | `oooconf.secrets.unlock` | `--shell`, `--raw` |
 | `oooconf secrets sync` | render local secret files from template | linux, macos, windows | `oooconf.secrets.sync` | `--backend`, `--template`, `--dry-run`, `--force` |
 | `oooconf secrets doctor` | check secrets prerequisites and health | linux, macos, windows | `oooconf.secrets.doctor` | `--backend`, `--template` |
 | `oooconf secrets list` | list template-managed secret keys | linux, macos, windows | `oooconf.secrets.list` | `--template`, `--resolved`, `--backend` |
 | `oooconf secrets ls` | alias for list | linux, macos, windows | `oooconf.secrets.ls` | `--template`, `--resolved`, `--backend` |
 | `oooconf secrets status` | show sync and vault status | linux, macos, windows | `oooconf.secrets.status` | `--template` |
-| `oooconf secrets logout` | lock vault and clear session | linux, macos, windows | `oooconf.secrets.logout` | — |
+| `oooconf secrets logout` | lock vault and clear stored credentials | linux, macos, windows | `oooconf.secrets.logout` | — |
 | `oooconf secrets add` | add a key to the template | linux, macos, windows | `oooconf.secrets.add` | `--template` |
 | `oooconf secrets remove` | remove a key from the template | linux, macos, windows | `oooconf.secrets.remove` | `--template` |
 | `oooconf secrets rm` | alias for remove | linux, macos, windows | `oooconf.secrets.rm` | `--template` |

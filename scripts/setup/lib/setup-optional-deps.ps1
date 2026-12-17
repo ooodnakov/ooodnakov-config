@@ -404,7 +404,6 @@ function Install-OptionalDependencyFromSpec {
         "choco" { return (Install-Chocolatey) }
         "brew" { return (Install-HomebrewIfMissing) }
         "posh-git" { return (Install-PoshGitIfMissing) }
-        "bw" { return (Install-BitwardenCliIfMissing) }
         "node" { return (Install-NodeIfMissing) }
         "pnpm" { return (Install-PnpmIfMissing) }
         "bun" { return (Install-BunIfMissing) }

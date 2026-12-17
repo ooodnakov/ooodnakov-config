@@ -119,7 +119,7 @@ def test_catalog_output(capsys):
     output_catalog()
     captured = capsys.readouterr()
     assert "rtk|" in captured.out
-    assert "bw|" in captured.out
+    assert "pnpm|" in captured.out
     assert len(captured.out.splitlines()) > 30  # many deps
 
 
@@ -136,7 +136,7 @@ def test_json_output_includes_new_fields(capsys):
     assert rtk["ver"] == "0.48.0"
 
 
-@pytest.mark.parametrize("key", ["rtk", "bw", "pnpm"])
+@pytest.mark.parametrize("key", ["rtk", "bat", "pnpm"])
 def test_get_install_info(key):
     """Test install-info command returns enriched data for key deps."""
     # This would require mocking sys.argv and capturing print; simplified check via load_deps

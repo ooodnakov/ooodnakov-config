@@ -124,7 +124,7 @@ fi
 
 echo "=== Testing dry-run with central TOML parser ==="
 echo "Running oooconf deps --dry-run (verifies central TOML parser, no scattered lists/overrides)..."
-output=$(./scripts/setup/ooodnakov.sh deps --dry-run rtk bw pnpm nvim 2>&1)
+output=$(./scripts/setup/ooodnakov.sh deps --dry-run rtk bat pnpm nvim 2>&1)
 echo "$output" | grep -E "(dry-run|Dependency summary|complete|skipping)" || true
 if echo "$output" | grep -qE "(Dependency summary|complete|dry-run)"; then
   echo "OK: dry-run completed successfully via central TOML."

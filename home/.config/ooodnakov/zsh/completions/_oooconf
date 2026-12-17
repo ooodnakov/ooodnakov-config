@@ -104,7 +104,6 @@ _oooconf_values_deps_keys=(
   'bluetui:TUI for managing Bluetooth connections'
   'just:cross-platform command runner for project automation'
   'uv:Python package manager via official installer'
-  'bw:Bitwarden CLI via official native archive'
   'node:Node.js runtime with bundled npm from the official nodejs.org archive'
   'pnpm:Node.js package manager via corepack or npm fallback; bootstraps Node.js when needed'
   'bun:JavaScript runtime, bundler, test runner, and package manager via the official install script'
@@ -1238,13 +1237,13 @@ _oooconf_secrets() {
   local -a subcmds
   subcmds=(
     'login:log in to Bitwarden/Vaultwarden and unlock the vault'
-    'unlock:unlock and print session exports'
+    'unlock:unlock vault and persist keys (or emit BW_SESSION)'
     'sync:render local secret files from template'
     'doctor:check secrets prerequisites and health'
     'list:list template-managed secret keys'
     'ls:alias for list'
     'status:show sync and vault status'
-    'logout:lock vault and clear session'
+    'logout:lock vault and clear stored credentials'
     'add:add a key to the template'
     'remove:remove a key from the template'
     'rm:alias for remove'

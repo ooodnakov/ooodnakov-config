@@ -353,7 +353,7 @@ option_value_sets = { "--method" = "secret_methods" }
 [commands.secrets.subcommands.unlock]
 handler_id = "oooconf.secrets.unlock"
 platforms = ["linux", "macos", "windows"]
-description = "unlock and print session exports"
+description = "unlock vault and persist keys (or emit BW_SESSION)"
 options = { "--shell" = "shell format", "--raw" = "raw output" }
 option_value_sets = { "--shell" = "secret_shells" }
 
@@ -399,7 +399,7 @@ completers = { "--template" = "_files" }
 [commands.secrets.subcommands.logout]
 handler_id = "oooconf.secrets.logout"
 platforms = ["linux", "macos", "windows"]
-description = "lock vault and clear session"
+description = "lock vault and clear stored credentials"
 
 [commands.secrets.subcommands.add]
 handler_id = "oooconf.secrets.add"

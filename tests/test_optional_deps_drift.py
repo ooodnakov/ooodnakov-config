@@ -415,14 +415,13 @@ def test_catalog_managers_are_handled_by_setup_dispatchers() -> None:
     setup_sh = _setup_bash_sources()
     setup_ps1 = _setup_pwsh_sources()
 
-    expected_unix = {"", "apt", "brew", "bun", "cargo", "curl", "custom", "download", "github-release", "pip", "pnpm"}
+    expected_unix = {"", "apt", "brew", "bun", "cargo", "curl", "custom", "github-release", "pip", "pnpm"}
     expected_windows = {
         "",
         "bun",
         "cargo",
         "choco",
         "custom",
-        "download",
         "gitbash-zsh",
         "github-release",
         "pip",
@@ -437,7 +436,6 @@ def test_catalog_managers_are_handled_by_setup_dispatchers() -> None:
         assert pattern in setup_sh
     for manager in ["apt", "brew", "cargo"]:
         assert f'if [ "$manager" = "{manager}" ]' in setup_sh or f"{manager})" in setup_sh
-    assert "maybe_install_bw()" in setup_sh  # download manager is handled by the bw handler.
     assert "install_docker_engine()" in setup_sh
     assert "docs/docker-install.md" in setup_sh
     assert "python3 unavailable for pip" in setup_sh
@@ -461,5 +459,4 @@ def test_catalog_managers_are_handled_by_setup_dispatchers() -> None:
         "gitbash-zsh",
     ]:
         assert f'"{manager}" {{' in setup_ps1
-    assert '"bw" { return (Install-BitwardenCliIfMissing) }' in setup_ps1  # download manager handler.
     assert "function Get-PythonCommand" in setup_ps1

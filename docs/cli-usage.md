@@ -9,14 +9,14 @@ The helper scripts use `uv` for Python version and dependency management. If `uv
 - `oooconf env KEY VALUE`: safely add or update a machine-local value in the preserved blocks of both `env.zsh` and `env.ps1`
 - `oooconf env`: prompt for a variable name and hidden value, then offer an optional Bitwarden upload (default: no)
 - `oooconf env KEY VALUE --secrets`: update both local files and upload the value to a Bitwarden secure note
-- `oooconf secrets login`: configure Bitwarden/Vaultwarden server, choose login method, start login, then prompt for the master password to unlock the vault and save the session
-- `oooconf secrets unlock --shell zsh`: print shell code to export `BW_SESSION`
-- `oooconf secrets sync`: render local secret env files from the tracked template, creating missing `env.zsh`/`env.ps1`
+- `oooconf secrets login`: configure the Bitwarden/Vaultwarden server, authenticate via `apikey` or `password`, unlock the vault, and persist credentials and keys in the OS keyring (`~/.config/ooodnakov/local/bw-state.json` fallback)
+- `oooconf secrets unlock`: unlock the vault and persist keys (optional `--shell zsh|bash|sh|pwsh` emits a `BW_SESSION` export; `--raw` prints the base64 64-byte symmetric key)
+- `oooconf secrets sync`: render local secret env files from the tracked template using the native Python client (auto-refreshing tokens without repeated unlocks), creating missing `env.zsh`/`env.ps1`
 - `oooconf secrets sync --dry-run`: preview rendered files without writing
 - `oooconf secrets list`: list secrets from the template (add `--resolved` to resolve `bw://` refs)
 - `oooconf secrets status`: check sync state and vault status
-- `oooconf secrets doctor`: validate prerequisites and rendered files
-- `oooconf secrets logout`: lock vault and revoke the Bitwarden session
+- `oooconf secrets doctor`: validate native client prerequisites, keyring/state storage, and rendered files
+- `oooconf secrets logout`: lock the vault and wipe stored credentials, keys, and legacy `bw-session` files
 - `oooconf shell status`: print all managed shell preference modes
 - `oooconf shell prompt [p10k|ohmyposh|status]`: switch only the zsh prompt engine between Powerlevel10k and Oh My Posh
 - `oooconf shell prompt-style [verbose|concise|status]`: switch all managed prompts between the full multi-segment layout and a compact layout

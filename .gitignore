@@ -88,6 +88,7 @@ home/.pi-lens/probe-cache.json
 .commandcode
 
 home/.config/ooodnakov/local/bw-session
+home/.config/ooodnakov/local/bw-state.json
 pwsh_dir/
 pwsh.tar.gz
 

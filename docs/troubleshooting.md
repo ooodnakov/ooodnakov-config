@@ -225,29 +225,23 @@ Two places can introduce machine-specific env vars:
 **If your local value disappears after `oooconf secrets sync`:**
 Make sure it sits between the `START` and `END` markers. Lines outside that block are overwritten on every sync.
 
-**If sync fails with `BW_SESSION is not set`:**
-You need an active Bitwarden session. Either:
-
-```bash
-eval "$(oooconf secrets unlock --shell zsh)"
-```
-
-Or set `BW_CLIENTID`, `BW_CLIENTSECRET`, and `BW_PASSWORD` in your local env — the sync will auto-unlock using those credentials.
+**If sync fails because the vault is locked or not logged in:**
+Run `oooconf secrets login` (for a new machine) or `oooconf secrets unlock` to persist unlocked keys in the OS keyring (`~/.config/ooodnakov/local/bw-state.json` on headless hosts). For non-interactive or CI runs, export `BW_CLIENTID`, `BW_CLIENTSECRET`, and `BW_PASSWORD` (plus `OOODNAKOV_BW_SERVER` or a `bw-server` file) — the native Python client authenticates and derives vault keys in memory without prompts.
 
 **If a secret resolves to the wrong value:**
 Check the template entry at `home/.config/ooodnakov/secrets/env.template`. The `bw://item/<id>/...` reference must match the correct Bitwarden item ID. Update the template and re-sync.
 
 ## Secrets sync errors
 
-| Symptom                                | Cause                            | Fix                                                     |
-| -------------------------------------- | -------------------------------- | ------------------------------------------------------- |
-| `BW_SESSION is not set`                | Vault not unlocked in this shell | Run `oooconf secrets unlock` and eval/source the output |
-| `Bitwarden CLI (bw) is not installed`  | `bw` missing from PATH           | Run `oooconf deps bw` or install manually               |
-| `failed to resolve KEY from Bitwarden` | Item ID invalid or vault locked  | Verify the item ID in the template, then unlock         |
-| `mac failed.` printed per item         | `bw` CLI older than 2024 (key format mismatch); it cannot decrypt any item even with a correct master password | Run `oooconf deps bw` to install the pinned CLI (`bw --version`), then `oooconf secrets unlock` |
-| `Template not found`                   | Repo root resolved incorrectly   | Pass `--repo-root /path/to/repo` explicitly             |
+| Symptom                                | Cause                                                                          | Fix                                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Vault locked / not logged in           | No unlocked key in OS keyring or `bw-state.json`, and headless env vars unset  | Run `oooconf secrets login` or `oooconf secrets unlock`, or export `BW_CLIENTID`/`BW_CLIENTSECRET`/`BW_PASSWORD` |
+| Missing Python crypto/keyring packages | Running outside the `uv` project environment                                   | Run via `uv` (`oooconf` auto-selects `uv run`) or run `uv sync` in the repo root                         |
+| OS keyring unavailable / locked        | Headless session or locked system keyring daemon                               | Client falls back to `0600` `~/.config/ooodnakov/local/bw-state.json`; set `OOODNAKOV_KEYRING=off` to skip keyring |
+| `failed to resolve KEY from Bitwarden` | Item ID invalid, org key missing, or vault locked                              | Verify the item ID in the template (`oooconf secrets doctor`), then re-run `oooconf secrets unlock`      |
+| `Template not found`                   | Repo root resolved incorrectly                                                 | Pass `--repo-root /path/to/repo` explicitly                                                              |
 
-Run `oooconf secrets doctor` for a full prerequisite check.
+Run `oooconf secrets doctor` for a full prerequisite check (no external `bw` CLI binary is needed).
 
 ## Cross-platform WM modifiers (Win/Cmd) for komorebi + OmniWM
 
