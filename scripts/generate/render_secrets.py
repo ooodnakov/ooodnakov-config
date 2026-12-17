@@ -144,11 +144,11 @@ def parse_args() -> argparse.Namespace:
         help="Bitwarden API key client secret (BW_CLIENTSECRET).",
     )
 
-    unlock = subparsers.add_parser("unlock", help="Unlock Bitwarden and print or persist BW_SESSION.")
+    unlock = subparsers.add_parser("unlock", help="Unlock Bitwarden and persist vault keys or print BW_SESSION.")
     unlock.add_argument(
         "password",
         nargs="?",
-        help="Optional Bitwarden password. When provided, save the unlocked session locally for later syncs.",
+        help="Optional Bitwarden password. When provided, save the unlocked keys locally for later syncs.",
     )
     unlock.add_argument(
         "--shell",
@@ -170,7 +170,7 @@ def parse_args() -> argparse.Namespace:
     list_parser.add_argument(
         "--resolved",
         action="store_true",
-        help="Resolve bw:// references (requires unlocked BW_SESSION).",
+        help="Resolve bw:// references from the unlocked vault.",
     )
     list_parser.add_argument(
         "--backend",
@@ -486,10 +486,7 @@ def doctor_command(args: argparse.Namespace, repo_root: Path) -> int:
             problems.append(f"plaintext local env file is present in the repo tree: {tracked_path}")
 
     if args.backend == "bw":
-        if bw_cli.which_bw() is None:
-            problems.append("Bitwarden CLI `bw` is not installed or not on PATH")
-        else:
-            problems.extend(check_bw_status())
+        problems.extend(check_bw_status())
 
     local_root = Path.home() / DEFAULT_LOCAL_RELATIVE_PATH
     for local_path in (local_root / "env.zsh", local_root / "env.ps1"):
@@ -509,7 +506,7 @@ def doctor_command(args: argparse.Namespace, repo_root: Path) -> int:
 
 
 def unlock_after_login() -> bool:
-    """Logging in leaves the vault locked; prompt once and persist the session."""
+    """Prompt once for master password after API-key login and persist unlocked vault keys."""
     try:
         password = getpass.getpass("Bitwarden master password (unlock vault): ")
     except (EOFError, KeyboardInterrupt):
@@ -518,22 +515,19 @@ def unlock_after_login() -> bool:
         return False
 
     try:
-        token = bw_cli.unlock_raw(password)
+        bw_cli.unlock_raw(password, persist=True)
     except bw_cli.BitwardenError as exc:
         status("fail", str(exc))
         status("hint", "Login succeeded, but the vault stays locked. Run `oooconf secrets unlock`.")
         return False
 
-    path = bw_cli.write_session(token)
-    status("ok", f"Vault unlocked; BW_SESSION saved to {ui_path(path)}")
+    vault_state = bw_cli.status()
+    storage = vault_state.get("storage", "keyring")
+    status("ok", f"Vault unlocked and persisted ({storage} storage).")
     return True
 
 
 def login_command(args: argparse.Namespace) -> int:
-    if bw_cli.which_bw() is None:
-        status("fail", "Bitwarden CLI (`bw`) is not installed or not on PATH.")
-        return 1
-
     if getattr(args, "client_secret", None):
         status(
             "warn",
@@ -550,7 +544,11 @@ def login_command(args: argparse.Namespace) -> int:
             "or `~/.config/ooodnakov/local/bw-server`.",
         )
         return 1
-    config_result = bw_cli.config_server(server)
+    try:
+        config_result = bw_cli.config_server(server)
+    except bw_cli.BitwardenError as exc:
+        status("fail", str(exc))
+        return 1
     if config_result != 0:
         return config_result
 
@@ -567,35 +565,43 @@ def login_command(args: argparse.Namespace) -> int:
         else:
             method = "apikey" if env.get("BW_CLIENTID") and env.get("BW_CLIENTSECRET") else "password"
 
-    if method == "apikey":
-        client_id = args.client_id or env.get("BW_CLIENTID")
-        client_secret = args.client_secret or env.get("BW_CLIENTSECRET")
+    try:
+        if method == "apikey":
+            client_id = args.client_id or env.get("BW_CLIENTID")
+            client_secret = args.client_secret or env.get("BW_CLIENTSECRET")
 
-        if not client_id and interactive:
-            client_id = input("Bitwarden client ID (BW_CLIENTID): ").strip()
-        if not client_secret and interactive:
-            client_secret = getpass.getpass("Bitwarden client secret (BW_CLIENTSECRET): ").strip()
+            if not client_id and interactive:
+                client_id = input("Bitwarden client ID (BW_CLIENTID): ").strip()
+            if not client_secret and interactive:
+                client_secret = getpass.getpass("Bitwarden client secret (BW_CLIENTSECRET): ").strip()
 
-        if not client_id or not client_secret:
-            status(
-                "fail",
-                "API key login requires BW_CLIENTID and BW_CLIENTSECRET. "
-                "Provide --client-id/--client-secret or export both env vars.",
-            )
-            return 1
+            if not client_id or not client_secret:
+                status(
+                    "fail",
+                    "API key login requires BW_CLIENTID and BW_CLIENTSECRET. "
+                    "Provide --client-id/--client-secret or export both env vars.",
+                )
+                return 1
 
-        env["BW_CLIENTID"] = client_id
-        env["BW_CLIENTSECRET"] = client_secret
-        status("info", "Attempting Bitwarden API key login...")
-        login_result = bw_cli.login_apikey(env)
-    else:
-        status("info", "Attempting Bitwarden email/password login...")
-        login_result = bw_cli.login_password()
+            env["BW_CLIENTID"] = client_id
+            env["BW_CLIENTSECRET"] = client_secret
+            status("info", "Attempting Bitwarden API key login...")
+            login_result = bw_cli.login_apikey(env, server=server)
+        else:
+            status("info", "Attempting Bitwarden email/password login...")
+            login_result = bw_cli.login_password(server=server)
+    except bw_cli.BitwardenError as exc:
+        status("fail", str(exc))
+        return 1
 
     if login_result != 0:
         return login_result
 
-    if interactive:
+    vault_state = bw_cli.status(env)
+    if vault_state.get("status") == "unlocked":
+        storage = vault_state.get("storage", "keyring")
+        status("ok", f"Vault unlocked and persisted ({storage} storage).")
+    elif interactive:
         unlock_after_login()
     else:
         status("hint", "Vault is locked after login. Run `oooconf secrets unlock` in an interactive shell.")
@@ -636,10 +642,6 @@ def prompt_login_method(default_method: str) -> str:
 
 
 def unlock_command(args: argparse.Namespace) -> int:
-    if bw_cli.which_bw() is None:
-        status("fail", "Bitwarden CLI (`bw`) is not installed or not on PATH.")
-        return 1
-
     should_persist = bool(args.password) or (not args.explicit_shell and not args.explicit_raw)
     if should_persist:
         password = args.password
@@ -656,16 +658,17 @@ def unlock_command(args: argparse.Namespace) -> int:
                 "use the interactive prompt or BW_PASSWORD instead.",
             )
         try:
-            token = bw_cli.unlock_raw(password)
+            bw_cli.unlock_raw(password, persist=True)
         except bw_cli.BitwardenError as exc:
             status("fail", str(exc))
             return 1
-        path = bw_cli.write_session(token)
-        status("ok", f"Saved BW_SESSION to {ui_path(path)}")
+        vault_state = bw_cli.status()
+        storage = vault_state.get("storage", "keyring")
+        status("ok", f"Vault unlocked and persisted ({storage} storage).")
         return 0
 
     try:
-        token = bw_cli.unlock_raw()
+        token = bw_cli.unlock_raw(persist=False)
     except bw_cli.BitwardenError as exc:
         status("fail", str(exc))
         return 1
@@ -693,18 +696,15 @@ def check_bw_status() -> list[str]:
     expected_server = resolve_default_bw_server().rstrip("/")
     if expected_server and current_server and current_server != expected_server:
         problems.append(
-            f"Bitwarden CLI is pointed at {current_server}, expected {expected_server}. "
-            f"Run `bw config server {expected_server}` if needed."
+            f"Bitwarden client is pointed at {current_server}, expected {expected_server}. "
+            f"Run `oooconf secrets login --server {expected_server}` if needed."
         )
 
     status_value = state.get("status")
-    session_available = bool(os.environ.get("BW_SESSION") or bw_cli.read_session())
     if status_value == "unauthenticated":
-        problems.append("Bitwarden CLI is not logged in. Run `bw login`.")
-    elif status_value == "locked" and not session_available:
-        problems.append("Bitwarden vault is locked. Unlock it before syncing.")
-    elif status_value == "unlocked" and not session_available:
-        problems.append("Bitwarden reports unlocked, but no BW_SESSION is available. Run `oooconf secrets unlock`.")
+        problems.append("Bitwarden is not logged in. Run `oooconf secrets login`.")
+    elif status_value == "locked":
+        problems.append("Bitwarden vault is locked. Run `oooconf secrets unlock` before syncing.")
 
     return problems
 
@@ -772,21 +772,23 @@ def status_command(args: argparse.Namespace, repo_root: Path) -> int:
             else:
                 status("ok", f"{ui_path(local_path)}: up to date")
 
-    session_available = bool(os.environ.get("BW_SESSION") or bw_cli.read_session())
-    if session_available:
-        if bw_cli.which_bw():
-            try:
-                vault_state = bw_cli.status()
-                vault_status = vault_state.get("status", "unknown")
-                status("info", f"Vault status: {vault_status}")
-                if vault_status == "locked":
-                    problems.append("Vault is locked, BW_SESSION may be expired")
-            except RuntimeError as exc:
-                status("fail", f"Vault status: error checking ({exc})")
+    vault_unlocked = False
+    try:
+        vault_state = bw_cli.status()
+        vault_status = vault_state.get("status", "unknown")
+        storage = vault_state.get("storage")
+        storage_suffix = f" ({storage} storage)" if storage else ""
+        if vault_status == "unlocked":
+            vault_unlocked = True
+            status("info", f"Vault status: {vault_status}{storage_suffix}")
+        elif vault_status == "locked":
+            status("warn", f"Vault status: {vault_status}{storage_suffix}")
+            problems.append("Vault is locked. Run `oooconf secrets unlock`.")
         else:
-            status("warn", "Vault status: bw CLI not found")
-    else:
-        status("warn", "Vault status: no BW_SESSION available")
+            status("warn", f"Vault status: {vault_status}")
+    except RuntimeError as exc:
+        status("fail", f"Vault status: error checking ({exc})")
+        problems.append(f"Vault status check failed: {exc}")
 
     spacer()
     if problems:
@@ -795,7 +797,7 @@ def status_command(args: argparse.Namespace, repo_root: Path) -> int:
             bullet(problem)
         return 1
 
-    if session_available:
+    if vault_unlocked:
         status("ok", "All synced and unlocked.")
     else:
         status("ok", "Local env files are synced.")
@@ -803,16 +805,14 @@ def status_command(args: argparse.Namespace, repo_root: Path) -> int:
 
 
 def logout_command() -> int:
-    if bw_cli.which_bw() is None:
-        status("fail", "Bitwarden CLI (`bw`) is not installed or not on PATH.")
-        return 1
-
     lock_result = bw_cli.lock()
     if lock_result != 0:
         return lock_result
 
     logout_result = bw_cli.logout()
     bw_cli.clear_session()
+    if logout_result == 0:
+        status("ok", "Logged out and cleared local Bitwarden state.")
     return logout_result
 
 

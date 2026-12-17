@@ -26,6 +26,7 @@ def _isolate_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.delenv("BW_CLIENTSECRET", raising=False)
     monkeypatch.delenv("BW_PASSWORD", raising=False)
     monkeypatch.delenv("OOODNAKOV_BW_SERVER", raising=False)
+    monkeypatch.setenv("OOODNAKOV_KEYRING", "off")
     monkeypatch.setenv("OOOCONF_COLOR", "never")
     return home
 
@@ -250,9 +251,11 @@ def test_list_status_add_remove_and_doctor_commands(
     local_dir.mkdir(parents=True)
     (local_dir / "env.zsh").write_text("export X=1\n", encoding="utf-8")
     (local_dir / "env.ps1").write_text("$env:X = '1'\n", encoding="utf-8")
-    monkeypatch.setattr(render_secrets.bw_cli, "which_bw", lambda: "/usr/bin/bw")
-    monkeypatch.setattr(render_secrets.bw_cli, "status", lambda: {"status": "unlocked", "serverUrl": ""})
-    monkeypatch.setenv("BW_SESSION", "tok")
+    monkeypatch.setattr(
+        render_secrets.bw_cli,
+        "status",
+        lambda env=None: {"status": "unlocked", "serverUrl": "", "storage": "file"},
+    )
     assert render_secrets.status_command(argparse.Namespace(template=None), repo) == 0
 
     # Stale local file when template mtime is newer -> 1
@@ -275,21 +278,20 @@ def test_bw_status_login_unlock_logout_and_main_dispatch(
 ) -> None:
     home = _isolate_home(monkeypatch, tmp_path)
     monkeypatch.setenv("OOODNAKOV_BW_SERVER", "https://vault.expected")
-    monkeypatch.setattr(render_secrets.bw_cli, "which_bw", lambda: "/usr/bin/bw")
 
     monkeypatch.setattr(
         render_secrets.bw_cli,
         "status",
-        lambda: {"serverUrl": "https://vault.other", "status": "locked"},
+        lambda env=None: {"serverUrl": "https://vault.other", "status": "locked"},
     )
     problems = render_secrets.check_bw_status()
     assert len(problems) == 2
 
-    monkeypatch.setattr(render_secrets.bw_cli, "status", lambda: {"status": "unauthenticated"})
+    monkeypatch.setattr(render_secrets.bw_cli, "status", lambda env=None: {"status": "unauthenticated"})
     assert any("not logged in" in p for p in render_secrets.check_bw_status())
 
-    monkeypatch.setattr(render_secrets.bw_cli, "status", lambda: {"status": "unlocked"})
-    assert any("no BW_SESSION" in p for p in render_secrets.check_bw_status())
+    monkeypatch.setattr(render_secrets.bw_cli, "status", lambda env=None: {"status": "unlocked", "storage": "keyring"})
+    assert render_secrets.check_bw_status() == []
 
     # Login without server fails cleanly
     monkeypatch.delenv("OOODNAKOV_BW_SERVER", raising=False)
@@ -302,7 +304,8 @@ def test_bw_status_login_unlock_logout_and_main_dispatch(
     monkeypatch.setattr(render_secrets.sys.stdin, "isatty", lambda: False)
     monkeypatch.setattr(render_secrets.sys.stdout, "isatty", lambda: False)
     monkeypatch.setattr(render_secrets.bw_cli, "config_server", lambda url: 0)
-    monkeypatch.setattr(render_secrets.bw_cli, "login_apikey", lambda env: 0)
+    monkeypatch.setattr(render_secrets.bw_cli, "login_apikey", lambda env, server=None: 0)
+    monkeypatch.setattr(render_secrets.bw_cli, "status", lambda env=None: {"status": "locked", "storage": "file"})
     assert (
         render_secrets.login_command(
             argparse.Namespace(
@@ -317,7 +320,7 @@ def test_bw_status_login_unlock_logout_and_main_dispatch(
     assert "process lists" in capsys.readouterr().out
 
     # Unlock --raw and --shell pwsh
-    monkeypatch.setattr(render_secrets.bw_cli, "unlock_raw", lambda password=None: "tok-123")
+    monkeypatch.setattr(render_secrets.bw_cli, "unlock_raw", lambda password=None, persist=False: "tok-123")
     assert (
         render_secrets.unlock_command(
             argparse.Namespace(password=None, shell="sh", raw=True, explicit_shell=False, explicit_raw=True)
@@ -335,14 +338,21 @@ def test_bw_status_login_unlock_logout_and_main_dispatch(
     assert "$env:BW_SESSION = 'tok-123'" in capsys.readouterr().out
 
     # Persist password unlock
-    saved_session = home / ".config/ooodnakov/local/bw-session"
-    monkeypatch.setattr(render_secrets.bw_cli, "write_session", lambda tok: saved_session)
+    persisted: list[tuple[str | None, bool]] = []
+    monkeypatch.setattr(
+        render_secrets.bw_cli,
+        "unlock_raw",
+        lambda password=None, persist=False: persisted.append((password, persist)) or "tok-123",
+    )
+    monkeypatch.setattr(render_secrets.bw_cli, "status", lambda env=None: {"status": "unlocked", "storage": "file"})
     assert (
         render_secrets.unlock_command(
             argparse.Namespace(password="pw", shell="sh", raw=False, explicit_shell=False, explicit_raw=False)
         )
         == 0
     )
+    assert persisted == [("pw", True)]
+    assert home.exists()
 
     # Logout calls lock, logout, clear_session
     called: list[str] = []

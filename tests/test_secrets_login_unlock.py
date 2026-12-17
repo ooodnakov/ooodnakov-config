@@ -1,10 +1,9 @@
-"""`oooconf secrets login` unlocks the vault and persists the session."""
+"""`oooconf secrets login` and `unlock` behavior with the native Python Bitwarden client."""
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
-import json
 import os
 import shutil
 import subprocess
@@ -49,47 +48,55 @@ class _Tty:
 def _args(**overrides) -> argparse.Namespace:
     values = {
         "server": "https://vault.example",
-        "method": "password",
-        "client_id": None,
-        "client_secret": None,
+        "method": "apikey",
+        "client_id": "user.cid",
+        "client_secret": "csec",
     }
     values.update(overrides)
     return argparse.Namespace(**values)
 
 
-class _Result:
-    def __init__(self, returncode=0, stdout="", stderr=""):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
+def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("OOODNAKOV_KEYRING", "off")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("BW_SESSION", raising=False)
+    monkeypatch.delenv("BW_PASSWORD", raising=False)
+    monkeypatch.delenv("BW_CLIENTID", raising=False)
+    monkeypatch.delenv("BW_CLIENTSECRET", raising=False)
 
 
-def _fake_run(calls, login_rc=0, unlock_rc=0, token="session-token"):
-    def run(command, **kwargs):
-        calls.append((command, kwargs))
-        if command[:2] == ["bw", "config"]:
-            return _Result()
-        if command[:2] == ["bw", "login"]:
-            return _Result(returncode=login_rc, stderr="login failed" if login_rc else "")
-        if command[:2] == ["bw", "unlock"]:
-            return _Result(returncode=unlock_rc, stdout=f"{token}\n", stderr="bad password" if unlock_rc else "")
-        raise AssertionError(f"unexpected command: {command}")
-
-    return run
-
-
-def _interactive(monkeypatch) -> None:
+def _interactive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(secrets.sys, "stdin", _Tty())
     monkeypatch.setattr(secrets.sys, "stdout", _Tty(secrets.sys.stdout))
 
 
-def test_login_prompts_for_unlock_and_persists_session(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(bw_cli, "which_bw", lambda: "/usr/bin/bw")
+def test_apikey_login_prompts_for_unlock_and_persists_keys(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _isolate(monkeypatch, tmp_path)
     _interactive(monkeypatch)
-    calls: list[tuple[list[str], dict]] = []
-    monkeypatch.setattr(bw_cli.subprocess, "run", _fake_run(calls))
+    calls: list[tuple[str, object]] = []
+    unlocked = {"value": False}
+
+    monkeypatch.setattr(bw_cli, "config_server", lambda url: calls.append(("config", url)) or 0)
+    monkeypatch.setattr(
+        bw_cli,
+        "login_apikey",
+        lambda env, server=None: calls.append(("login_apikey", (env["BW_CLIENTID"], server))) or 0,
+    )
+
+    def fake_unlock_raw(password=None, *, persist=False, env=None):
+        del env
+        calls.append(("unlock", (password, persist)))
+        unlocked["value"] = True
+        return "b64-sym-key"
+
+    monkeypatch.setattr(bw_cli, "unlock_raw", fake_unlock_raw)
+    monkeypatch.setattr(
+        bw_cli,
+        "status",
+        lambda env=None: {"status": "unlocked" if unlocked["value"] else "locked", "storage": "file"},
+    )
 
     prompts: list[str] = []
 
@@ -100,23 +107,40 @@ def test_login_prompts_for_unlock_and_persists_session(monkeypatch, tmp_path: Pa
     monkeypatch.setattr(secrets.getpass, "getpass", fake_getpass)
 
     assert secrets.login_command(_args()) == SUCCESS
-
     assert prompts == ["Bitwarden master password (unlock vault): "]
-    unlock_calls = [command for command, _ in calls if command[:2] == ["bw", "unlock"]]
-    assert unlock_calls == [["bw", "unlock", "--raw", "--passwordenv", "BW_PASSWORD"]]
-    assert any(kwargs.get("env", {}).get("BW_PASSWORD") == "master-password" for _, kwargs in calls)
-
-    session = tmp_path / ".config/ooodnakov/local/bw-session"
-    assert session.read_text(encoding="utf-8").strip() == "session-token"
+    assert ("login_apikey", ("user.cid", "https://vault.example")) in calls
+    assert ("unlock", ("master-password", True)) in calls
 
 
-def test_login_failure_does_not_prompt(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(bw_cli, "which_bw", lambda: "/usr/bin/bw")
+def test_password_login_unlocks_in_one_step_without_second_prompt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _isolate(monkeypatch, tmp_path)
     _interactive(monkeypatch)
-    calls: list[tuple[list[str], dict]] = []
-    monkeypatch.setattr(bw_cli.subprocess, "run", _fake_run(calls, login_rc=1))
+    seen_server: list[str | None] = []
+    monkeypatch.setattr(bw_cli, "config_server", lambda url: 0)
+    monkeypatch.setattr(bw_cli, "login_password", lambda server=None: seen_server.append(server) or 0)
+    monkeypatch.setattr(bw_cli, "status", lambda env=None: {"status": "unlocked", "storage": "keyring"})
+    monkeypatch.setattr(
+        secrets.getpass,
+        "getpass",
+        lambda prompt="": pytest.fail("password login already unlocks; must not prompt twice"),
+    )
+
+    assert secrets.login_command(_args(method="password", client_id=None, client_secret=None)) == SUCCESS
+    assert seen_server == ["https://vault.example"]
+
+
+def test_login_failure_does_not_prompt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _isolate(monkeypatch, tmp_path)
+    _interactive(monkeypatch)
+    monkeypatch.setattr(bw_cli, "config_server", lambda url: 0)
+
+    def fail_login(env, server=None):
+        del env, server
+        raise bw_cli.BitwardenError("HTTP 400: Invalid API key")
+
+    monkeypatch.setattr(bw_cli, "login_apikey", fail_login)
     monkeypatch.setattr(
         secrets.getpass,
         "getpass",
@@ -124,114 +148,60 @@ def test_login_failure_does_not_prompt(monkeypatch, tmp_path: Path) -> None:
     )
 
     assert secrets.login_command(_args()) == 1
-    assert not (tmp_path / ".config/ooodnakov/local/bw-session").exists()
-    assert not any(command[:2] == ["bw", "unlock"] for command, _ in calls)
 
 
-def test_cancelled_unlock_keeps_login_successful(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(bw_cli, "which_bw", lambda: "/usr/bin/bw")
+def test_cancelled_unlock_keeps_login_successful(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _isolate(monkeypatch, tmp_path)
     _interactive(monkeypatch)
-    calls: list[tuple[list[str], dict]] = []
-    monkeypatch.setattr(bw_cli.subprocess, "run", _fake_run(calls))
+    monkeypatch.setattr(bw_cli, "config_server", lambda url: 0)
+    monkeypatch.setattr(bw_cli, "login_apikey", lambda env, server=None: 0)
+    monkeypatch.setattr(bw_cli, "status", lambda env=None: {"status": "locked", "storage": "file"})
 
     def cancel(prompt=""):
+        del prompt
         raise KeyboardInterrupt
 
     monkeypatch.setattr(secrets.getpass, "getpass", cancel)
 
     assert secrets.login_command(_args()) == SUCCESS
-    assert not (tmp_path / ".config/ooodnakov/local/bw-session").exists()
 
 
-def test_wrong_password_keeps_login_successful_without_session(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(bw_cli, "which_bw", lambda: "/usr/bin/bw")
+def test_wrong_password_keeps_login_successful_without_unlock(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _isolate(monkeypatch, tmp_path)
     _interactive(monkeypatch)
-    calls: list[tuple[list[str], dict]] = []
-    monkeypatch.setattr(bw_cli.subprocess, "run", _fake_run(calls, unlock_rc=1))
+    monkeypatch.setattr(bw_cli, "config_server", lambda url: 0)
+    monkeypatch.setattr(bw_cli, "login_apikey", lambda env, server=None: 0)
+    monkeypatch.setattr(bw_cli, "status", lambda env=None: {"status": "locked", "storage": "file"})
+
+    def bad_unlock(password=None, *, persist=False, env=None):
+        del password, persist, env
+        raise bw_cli.BitwardenError("wrong password")
+
+    monkeypatch.setattr(bw_cli, "unlock_raw", bad_unlock)
     monkeypatch.setattr(secrets.getpass, "getpass", lambda prompt="": "wrong-password")
 
     assert secrets.login_command(_args()) == SUCCESS
-    assert not (tmp_path / ".config/ooodnakov/local/bw-session").exists()
 
 
-def test_non_interactive_login_does_not_prompt(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(bw_cli, "which_bw", lambda: "/usr/bin/bw")
-    monkeypatch.setattr(secrets.sys, "stdin", _Tty())  # isatty but stdout redirected
-    monkeypatch.setattr(secrets.sys, "stdout", _Tty())
-    calls: list[tuple[list[str], dict]] = []
-    monkeypatch.setattr(bw_cli.subprocess, "run", _fake_run(calls))
+def test_non_interactive_login_does_not_prompt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _isolate(monkeypatch, tmp_path)
+
+    class _NotTty(_Tty):
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(secrets.sys, "stdin", _Tty())
+    monkeypatch.setattr(secrets.sys, "stdout", _NotTty())
+    monkeypatch.setattr(bw_cli, "config_server", lambda url: 0)
+    monkeypatch.setattr(bw_cli, "login_apikey", lambda env, server=None: 0)
+    monkeypatch.setattr(bw_cli, "status", lambda env=None: {"status": "locked", "storage": "file"})
     monkeypatch.setattr(
         secrets.getpass,
         "getpass",
         lambda prompt="": pytest.fail("must not prompt without a tty"),
     )
 
-    class _NotTty(_Tty):
-        def isatty(self):
-            return False
-
-    monkeypatch.setattr(secrets.sys, "stdout", _NotTty())
-
     assert secrets.login_command(_args()) == SUCCESS
-    assert not any(command[:2] == ["bw", "unlock"] for command, _ in calls)
-
-
-def test_bw_session_passed_via_env_never_argv(monkeypatch) -> None:
-    token = "top-secret-session"
-    monkeypatch.setenv("BW_SESSION", token)
-    calls: list[tuple[list[str], dict]] = []
-
-    def fake_run(command, **kwargs):
-        calls.append((command, kwargs))
-        if command == ["bw", "sync"]:
-            return _Result(stdout="")
-        if command == ["bw", "list", "items"]:
-            return _Result(stdout='[{"id": "item-123"}]')
-        if command == ["bw", "get", "item", "item-123"]:
-            return _Result(stdout='{"id": "item-123", "notes": "val"}')
-        raise AssertionError(f"unexpected command: {command}")
-
-    monkeypatch.setattr(bw_cli.subprocess, "run", fake_run)
-
-    bw_cli.sync({"BW_SESSION": token})
-    assert bw_cli.fetch_items({"item-123"}) == {"item-123": {"id": "item-123"}}
-    assert bw_cli.get_item("item-123", "MY_KEY") == {"id": "item-123", "notes": "val"}
-
-    assert [cmd for cmd, _ in calls] == [
-        ["bw", "sync"],
-        ["bw", "sync"],
-        ["bw", "list", "items"],
-        ["bw", "sync"],
-        ["bw", "get", "item", "item-123"],
-    ]
-    for command, kwargs in calls:
-        assert "--session" not in command
-        assert token not in command
-        assert kwargs["env"]["BW_SESSION"] == token
-
-
-def test_bw_output_is_decoded_as_utf8(monkeypatch) -> None:
-    """Windows defaults to the ANSI code page; vault data is UTF-8 and must be decoded as such."""
-    items = [{"id": "item-123", "name": "Пароль 🔑", "notes": "naïve"}]
-    calls: list[dict] = []
-
-    def fake_run(command, **kwargs):
-        calls.append(kwargs)
-        if command[1:3] == ["list", "items"]:
-            return _Result(stdout=json.dumps(items, ensure_ascii=False))
-        return _Result(stdout='{"status": "unlocked"}')
-
-    monkeypatch.setattr(bw_cli.subprocess, "run", fake_run)
-
-    assert bw_cli.list_items(env={"BW_SESSION": "session"}) == items
-    assert bw_cli.status(env={"BW_SESSION": "session"}) == {"status": "unlocked"}
-    assert all(kwargs.get("encoding") == "utf-8" for kwargs in calls)
 
 
 def test_powershell_assignment_prevents_injection_and_roundtrips(tmp_path: Path) -> None:
@@ -274,14 +244,9 @@ def test_powershell_assignment_prevents_injection_and_roundtrips(tmp_path: Path)
             assert out_file.read_bytes().decode("utf-8") == payload
 
 
-def test_unlock_pwsh_uses_safe_powershell_assignment(monkeypatch, capsys) -> None:
+def test_unlock_pwsh_uses_safe_powershell_assignment(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     token = "tok\u2019; $env:PWNED = 'yes'"
-    monkeypatch.setattr(bw_cli, "which_bw", lambda: "/usr/bin/bw")
-    monkeypatch.setattr(
-        bw_cli.subprocess,
-        "run",
-        lambda command, **kwargs: _Result(stdout=f"{token}\n"),
-    )
+    monkeypatch.setattr(bw_cli, "unlock_raw", lambda password=None, *, persist=False, env=None: token)
 
     rc = secrets.unlock_command(
         argparse.Namespace(password=None, shell="pwsh", raw=False, explicit_shell=True, explicit_raw=False)
@@ -292,10 +257,8 @@ def test_unlock_pwsh_uses_safe_powershell_assignment(monkeypatch, capsys) -> Non
     assert "$env:PWNED" not in out
 
 
-def test_write_session_and_write_file_atomic(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(secrets.Path, "home", lambda: tmp_path)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+def test_write_session_and_write_file_atomic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _isolate(monkeypatch, tmp_path)
 
     session_path = bw_cli.write_session("session-1")
     assert session_path == tmp_path / ".config/ooodnakov/local/bw-session"
@@ -308,6 +271,7 @@ def test_write_session_and_write_file_atomic(monkeypatch, tmp_path: Path) -> Non
     with monkeypatch.context() as mp:
 
         def fail_replace(src, dst):
+            del src, dst
             raise OSError("simulated replace failure")
 
         mp.setattr(secrets.os, "replace", fail_replace)
@@ -334,13 +298,19 @@ def test_write_session_and_write_file_atomic(monkeypatch, tmp_path: Path) -> Non
     assert list(env_file.parent.iterdir()) == [env_file]
 
 
-def test_cli_secret_args_warn_and_preserve_behavior(monkeypatch, tmp_path: Path, capsys) -> None:
-    monkeypatch.setattr(secrets.Path, "home", lambda: tmp_path)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(bw_cli, "which_bw", lambda: "/usr/bin/bw")
-    calls: list[tuple[list[str], dict]] = []
-    monkeypatch.setattr(bw_cli.subprocess, "run", _fake_run(calls, token="cli-unlock-token"))
+def test_cli_secret_args_warn_and_preserve_behavior(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys) -> None:
+    _isolate(monkeypatch, tmp_path)
+    unlock_calls: list[tuple[str | None, bool]] = []
+    login_calls: list[dict[str, str]] = []
+
+    monkeypatch.setattr(
+        bw_cli,
+        "unlock_raw",
+        lambda password=None, *, persist=False, env=None: (
+            unlock_calls.append((password, persist)) or "cli-unlock-token"
+        ),
+    )
+    monkeypatch.setattr(bw_cli, "status", lambda env=None: {"status": "unlocked", "storage": "file"})
 
     rc_unlock = secrets.unlock_command(
         argparse.Namespace(password="cli-pw", shell="sh", raw=False, explicit_shell=False, explicit_raw=False)
@@ -349,24 +319,21 @@ def test_cli_secret_args_warn_and_preserve_behavior(monkeypatch, tmp_path: Path,
     unlock_out = capsys.readouterr().out
     assert "BW_PASSWORD" in unlock_out
     assert "command line" in unlock_out.lower()
-    assert (tmp_path / ".config/ooodnakov/local/bw-session").read_text(encoding="utf-8").strip() == "cli-unlock-token"
-    assert any(kwargs.get("env", {}).get("BW_PASSWORD") == "cli-pw" for _, kwargs in calls)
-
-    calls.clear()
+    assert unlock_calls == [("cli-pw", True)]
 
     class _NotTty(_Tty):
         def isatty(self):
             return False
 
     monkeypatch.setattr(secrets.sys, "stdout", _NotTty(secrets.sys.stdout))
+    monkeypatch.setattr(bw_cli, "config_server", lambda url: 0)
+    monkeypatch.setattr(bw_cli, "login_apikey", lambda env, server=None: login_calls.append(dict(env)) or 0)
+    monkeypatch.setattr(bw_cli, "status", lambda env=None: {"status": "locked", "storage": "file"})
+
     rc_login = secrets.login_command(_args(method="apikey", client_id="cli-id", client_secret="cli-secret"))
     assert rc_login == SUCCESS
     login_out = capsys.readouterr().out
     assert "--client-secret" in login_out
     assert "BW_CLIENTSECRET" in login_out
-    assert any(
-        cmd == ["bw", "login", "--apikey"]
-        and kwargs.get("env", {}).get("BW_CLIENTID") == "cli-id"
-        and kwargs.get("env", {}).get("BW_CLIENTSECRET") == "cli-secret"
-        for cmd, kwargs in calls
-    )
+    assert login_calls[-1]["BW_CLIENTID"] == "cli-id"
+    assert login_calls[-1]["BW_CLIENTSECRET"] == "cli-secret"

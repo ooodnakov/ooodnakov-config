@@ -126,33 +126,29 @@ def test_windows_write_does_not_call_fchmod(tmp_path: Path) -> None:
     fchmod.assert_not_called()
 
 
-def test_bitwarden_upload_uses_stdin_session_timeout_and_updates_existing(tmp_path: Path) -> None:
-    session_file = tmp_path / ".config/ooodnakov/local/bw-session"
-    session_file.parent.mkdir(parents=True)
-    session_file.write_text("saved-session\n", encoding="utf-8")
-    calls: list[tuple[list[str], dict]] = []
+def test_bitwarden_upload_updates_existing_natively(tmp_path: Path) -> None:
+    calls: list[tuple[str, object]] = []
 
-    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        calls.append((command, kwargs))
-        if command[1:3] == ["list", "items"]:
-            stdout = '[{"id": "existing", "name": "oooconf env: TOKEN"}]'
-        elif command[1] == "encode":
-            stdout = "encoded-secret\n"
-        else:
-            stdout = '{"id": "existing"}'
-        return subprocess.CompletedProcess(command, 0, stdout, "")
+    def fake_list_items(*, env=None, search=None):
+        calls.append(("list_items", search))
+        return [{"id": "existing", "name": "oooconf env: TOKEN", "folderId": "folder-1"}]
+
+    def fake_save_item(item_id, item, *, env=None):
+        calls.append(("save_item", (item_id, item)))
+        return {"id": item_id or "created-1", "name": item["name"]}
 
     with (
         patch.object(env_tool.Path, "home", return_value=tmp_path),
-        patch.object(bw_cli.subprocess, "run", side_effect=fake_run),
+        patch.object(bw_cli, "list_items", side_effect=fake_list_items),
+        patch.object(bw_cli, "save_item", side_effect=fake_save_item),
     ):
         assert env_tool.upload_to_bitwarden("TOKEN", "plaintext") == "existing"
 
-    assert calls[-1][0] == ["bw", "edit", "item", "existing"]
-    assert all("plaintext" not in argument for command, _ in calls for argument in command)
-    assert calls[-1][1]["input"] == "encoded-secret"
-    assert all(kwargs["timeout"] == bw_cli.BW_TIMEOUT_SECONDS for _, kwargs in calls)
-    assert all(kwargs["env"]["BW_SESSION"] == "saved-session" for _, kwargs in calls)
+    assert calls[0] == ("list_items", "oooconf env: TOKEN")
+    saved_id, saved_item = calls[1][1]
+    assert saved_id == "existing"
+    assert saved_item["notes"] == "plaintext"
+    assert saved_item["folderId"] == "folder-1"
 
 
 def test_env_curly_quotes_use_safe_powershell_assignment(tmp_path: Path) -> None:

@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import base64
 import getpass
-import json
 import os
 import re
 import shlex
@@ -90,16 +89,22 @@ def write_override(path: Path, key: str, line: str) -> None:
 def upload_to_bitwarden(key: str, value: str) -> str:
     env = bw_cli.session_env()
     name = f"oooconf env: {key}"
-    item = {
+    item: dict[str, object] = {
         "type": 2,
         "name": name,
         "secureNote": {"type": 0},
         "notes": value,
     }
     matches = [candidate for candidate in bw_cli.list_items(env=env, search=name) if candidate.get("name") == name]
-    item_id = str(matches[0]["id"]) if matches else None
-    encoded = bw_cli.encode(json.dumps(item), env=env)
-    return str(bw_cli.save_item(item_id, encoded, env=env)["id"])
+    if matches:
+        existing = matches[0]
+        item_id: str | None = str(existing["id"])
+        for keep_key in ("folderId", "organizationId", "favorite", "reprompt", "fields"):
+            if keep_key in existing and existing[keep_key] is not None:
+                item[keep_key] = existing[keep_key]
+    else:
+        item_id = None
+    return str(bw_cli.save_item(item_id, item, env=env)["id"])
 
 
 def prompt_missing(args: argparse.Namespace) -> tuple[str, str, bool]:
