@@ -95,3 +95,13 @@ def test_glyphs_are_private_use_not_emoji() -> None:
         assert 0xE000 <= codepoint <= 0xF8FF or 0xF0000 <= codepoint <= 0xFFFFD, name
     for name, codepoint in _python_command_icons().items():
         assert 0xF0000 <= codepoint <= 0xFFFFD, name
+
+
+def test_every_spec_command_has_nerd_and_ascii_icons() -> None:
+    from scripts.cli.oooconf_cli_spec import load_cli_spec
+
+    spec = load_cli_spec(ROOT / "scripts/cli/oooconf-cli-spec.toml")
+    cli_ui = _load_cli_ui()
+    expected = {name for name in spec.commands if name != "help"}
+    assert expected <= set(cli_ui.COMMAND_ICONS_NERD)
+    assert expected <= set(cli_ui.COMMAND_ICONS_ASCII)

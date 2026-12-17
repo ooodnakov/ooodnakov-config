@@ -43,6 +43,11 @@ function Get-UiCommandIcon {
             "deps" { return [char]::ConvertFromUtf32(0xF03D6) }
             "update" { return [char]::ConvertFromUtf32(0xF06B0) }
             "doctor" { return [char]::ConvertFromUtf32(0xF04D9) }
+            "status" { return [char]::ConvertFromUtf32(0xF029A) }
+            "snapshot" { return [char]::ConvertFromUtf32(0xF0100) }
+            "plan" { return [char]::ConvertFromUtf32(0xF014B) }
+            "apply" { return [char]::ConvertFromUtf32(0xF012C) }
+            "rollback" { return [char]::ConvertFromUtf32(0xF054C) }
             "dry-run" { return [char]::ConvertFromUtf32(0xF0709) }
             "version" { return [char]::ConvertFromUtf32(0xF0386) }
             "delete" { return [char]::ConvertFromUtf32(0xF0A7A) }
@@ -53,8 +58,11 @@ function Get-UiCommandIcon {
             "link" { return [char]::ConvertFromUtf32(0xF0337) }
             "shell" { return [char]::ConvertFromUtf32(0xF1183) }
             "color" { return [char]::ConvertFromUtf32(0xF03D8) }
+            "delta" { return [char]::ConvertFromUtf32(0xF02A2) }
             "secrets" { return [char]::ConvertFromUtf32(0xF082E) }
+            "env" { return [char]::ConvertFromUtf32(0xF0493) }
             "agents" { return [char]::ConvertFromUtf32(0xF0B79) }
+            "fleet" { return [char]::ConvertFromUtf32(0xF048B) }
             "komorebi" { return [char]::ConvertFromUtf32(0xF0319) }
             "check" { return [char]::ConvertFromUtf32(0xF04D9) }
             "preview" { return [char]::ConvertFromUtf32(0xF0709) }
@@ -71,6 +79,11 @@ function Get-UiCommandIcon {
         "deps" { return "[deps]" }
         "update" { return "[up]" }
         "doctor" { return "[doc]" }
+        "status" { return "[stat]" }
+        "snapshot" { return "[snap]" }
+        "plan" { return "[plan]" }
+        "apply" { return "[aply]" }
+        "rollback" { return "[undo]" }
         "dry-run" { return "[dry]" }
         "version" { return "[ver]" }
         "delete" { return "[del]" }
@@ -81,8 +94,11 @@ function Get-UiCommandIcon {
         "link" { return "[link]" }
         "shell" { return "[sh]" }
         "color" { return "[clr]" }
+        "delta" { return "[diff]" }
         "secrets" { return "[sec]" }
+        "env" { return "[env]" }
         "agents" { return "[agt]" }
+        "fleet" { return "[flt]" }
         "komorebi" { return "[kom]" }
         "check" { return "[doc]" }
         "preview" { return "[dry]" }

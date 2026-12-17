@@ -110,6 +110,11 @@ ui_cmd_icon() {
       deps) printf '\U000F03D6' ;;
       update) printf '\U000F06B0' ;;
       doctor) printf '\U000F04D9' ;;
+      status) printf '\U000F029A' ;;
+      snapshot) printf '\U000F0100' ;;
+      plan) printf '\U000F014B' ;;
+      apply) printf '\U000F012C' ;;
+      rollback) printf '\U000F054C' ;;
       dry-run) printf '\U000F0709' ;;
       version) printf '\U000F0386' ;;
       delete) printf '\U000F0A7A' ;;
@@ -120,8 +125,11 @@ ui_cmd_icon() {
       link) printf '\U000F0337' ;;
       shell) printf '\U000F1183' ;;
       color) printf '\U000F03D8' ;;
+      delta) printf '\U000F02A2' ;;
       secrets) printf '\U000F082E' ;;
+      env) printf '\U000F0493' ;;
       agents) printf '\U000F0B79' ;;
+      fleet) printf '\U000F048B' ;;
       komorebi) printf '\U000F0319' ;;
       check) printf '\U000F04D9' ;;
       preview) printf '\U000F0709' ;;
@@ -138,6 +146,11 @@ ui_cmd_icon() {
       deps) printf '[deps]' ;;
       update) printf '[up]' ;;
       doctor) printf '[doc]' ;;
+      status) printf '[stat]' ;;
+      snapshot) printf '[snap]' ;;
+      plan) printf '[plan]' ;;
+      apply) printf '[aply]' ;;
+      rollback) printf '[undo]' ;;
       dry-run) printf '[dry]' ;;
       version) printf '[ver]' ;;
       delete) printf '[del]' ;;
@@ -148,8 +161,11 @@ ui_cmd_icon() {
       link) printf '[link]' ;;
       shell) printf '[sh]' ;;
       color) printf '[clr]' ;;
+      delta) printf '[diff]' ;;
       secrets) printf '[sec]' ;;
+      env) printf '[env]' ;;
       agents) printf '[agt]' ;;
+      fleet) printf '[flt]' ;;
       komorebi) printf '[kom]' ;;
       check) printf '[doc]' ;;
       preview) printf '[dry]' ;;
