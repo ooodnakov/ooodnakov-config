@@ -3,23 +3,26 @@
 
 Layout (Operate mode — scan, filter, act, watch output)::
 
-    oooconf ── control center                    catppuccin · windows  12:03
-    COMMANDS                │  <icon> oooconf doctor
-    SETUP                   │  Run structured health checks
-      bootstrap ·unix       │  [linux macos windows]  oooconf.doctor
-      install               │  ─────────────────────
-    INSPECT & VALIDATE      │  Usage: oooconf doctor ...
-      ▸ doctor              │
-    ↑↓ navigate · / filter · ⏎ open/run · e terminal · ? help · q quit
+    oooconf — control center                     catppuccin · windows  12:03
+    ╭ COMMANDS ─────────── 22/22 ╮ ╭ Preview ──────────────────────── 1-18/40 ╮
+    │  SETUP                     │ │  <icon>  oooconf doctor                  │
+    │    bootstrap ·unix         │ │  Run structured health checks            │
+    │    install                 │ │  [linux macos windows] · read-only       │
+    │  INSPECT & VALIDATE        │ │  ────────────────────────────────────    │
+    │    ▸ doctor                │ │  Usage: oooconf doctor ...               │
+    ╰────────────────────────────╯ ╰──────────────────────────────────────────╯
+    ↑↓ navigate · / filter · ⏎ run here · a args · e terminal · t theme · ? help · q quit
 
 The list is the real command tree: containers (agents, secrets, snapshot,
-shell, wm, fleet) open into their subcommands with Enter/→; ←/h goes back.
-Read-only leaves run captured into the preview pane with a live spinner;
-everything mutating or prompting asks first, then runs in the real terminal
-(curses suspends, the command inherits the tty, then the TUI resumes after
-Enter). Non-interactive use is untouched: without a tty, `--list` prints
-plain rows and a bare launch prints a hint — pipes and `--format json` stay
-byte-stable.
+shell, wm, fleet) open into their subcommands with Enter/→; ←/h/Backspace goes
+back. Fuzzy filtering (`/`) searches both the current level and nested
+subcommands below it. Read-only leaves run captured into the preview pane with
+a live spinner and colorized output; `a` opens an inline arguments prompt with
+Tab completion from the CLI spec; everything mutating or prompting asks first,
+then runs in the real terminal (curses suspends, the command inherits the tty,
+then the TUI resumes after Enter). `t` cycles themes live. Non-interactive use
+is untouched: without a tty, `--list` prints plain rows and a bare launch prints
+a hint — pipes and `--format json` stay byte-stable.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ import contextlib
 import os
 import queue
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -60,6 +64,9 @@ except ImportError:  # pragma: no cover - exercised via monkeypatch in tests
 
 SPEC_REL_PATH = Path("scripts/cli/oooconf-cli-spec.toml")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_HINT_LINE_RE = re.compile(r"^\s+(?:oooconf\b|OOODNAKOV_|OOOCONF_|\$env:OOOCONF_|\./scripts/|eval\s+\"\$\(oooconf\b)")
+_RULE_LINE_RE = re.compile(r"^\s*[-─=]{3,}\s*$")
+_SECTION_BANNER_RE = re.compile(r"^(?:==|\uf054)\s+oooconf\b")
 
 # Read-only command paths whose output is safe to capture into the pane.
 CAPTURED_SAFE: frozenset[tuple[str, ...]] = frozenset(
@@ -74,6 +81,7 @@ CAPTURED_SAFE: frozenset[tuple[str, ...]] = frozenset(
         ("agents", "doctor"),
         ("agents", "status"),
         ("agents", "mcp", "status"),
+        ("agents", "skills", "view"),
         ("secrets", "doctor"),
         ("secrets", "list"),
         ("secrets", "ls"),
@@ -83,6 +91,31 @@ CAPTURED_SAFE: frozenset[tuple[str, ...]] = frozenset(
         ("wm", "bar", "status"),
     }
 )
+# Mutating commands that become read-only when invoked with --dry-run or --check.
+_DRY_RUN_CAPTURED_PATHS: frozenset[tuple[str, ...]] = frozenset(
+    {
+        ("install",),
+        ("deps",),
+        ("update",),
+        ("delete",),
+        ("remove",),
+        ("lock",),
+        ("update-pins",),
+        ("completions",),
+        ("link",),
+        ("minimal",),
+        ("agents", "sync"),
+        ("agents", "update"),
+        ("agents", "install"),
+        ("agents", "mcp", "sync"),
+        ("agents", "rtk", "init"),
+        ("agents", "provider", "sync"),
+        ("agents", "skills", "sync"),
+        ("secrets", "sync"),
+        ("fleet", "sync"),
+    }
+)
+THEME_NAMES: tuple[str, ...] = tuple(cli_ui.THEME_COLORS)
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 ASCII_SPINNER_FRAMES = ("|", "/", "-", "\\")
 
@@ -106,6 +139,8 @@ class Entry:
     platforms: tuple[str, ...]
     group: str
     children: tuple[Entry, ...] = ()
+    options: tuple[str, ...] = ()
+    values: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -118,6 +153,18 @@ class Entry:
     @property
     def has_children(self) -> bool:
         return bool(self.children)
+
+    @property
+    def arg_suggestions(self) -> tuple[str, ...]:
+        """Candidate subcommands, values, and option flags for inline Tab completion."""
+        seen: set[str] = set()
+        ordered: list[str] = []
+        child_names = tuple(child.name for child in self.children)
+        for token in (*child_names, *self.values, *self.options):
+            if token not in seen:
+                seen.add(token)
+                ordered.append(token)
+        return tuple(ordered)
 
 
 @dataclass(frozen=True)
@@ -138,6 +185,24 @@ def current_platforms() -> tuple[str, ...]:
 
 def entry_applicable(entry: Entry, platforms: tuple[str, ...]) -> bool:
     return any(p in entry.platforms for p in platforms)
+
+
+def is_captured_safe(path: tuple[str, ...], extra_args: Sequence[str] = ()) -> bool:
+    """Whether running `oooconf <path> <extra_args>` is read-only and non-interactive."""
+    args = tuple(extra_args)
+    if "--select" in args:
+        return False
+    if any(flag in {"-h", "--help"} for flag in args):
+        return True
+    if path in CAPTURED_SAFE:
+        return True
+    if path == ("color",) and args in {("status",), ("list",)}:
+        return True
+    if path == ("delta",) and args == ("status",):
+        return True
+    if len(path) == 2 and path[0] == "shell" and args == ("status",):
+        return True
+    return path in _DRY_RUN_CAPTURED_PATHS and any(flag in {"--dry-run", "-n", "--check"} for flag in args)
 
 
 def find_command_node(spec: CliSpec, path: Sequence[str]) -> Command | None:
@@ -165,6 +230,8 @@ def _build_entry(path: tuple[str, ...], cmd: Command, group: str) -> Entry:
         platforms=cmd.platforms,
         group=group,
         children=children,
+        options=tuple(cmd.options.keys()),
+        values=tuple(cmd.values.keys()),
     )
 
 
@@ -214,22 +281,27 @@ def _subsequence_score(query: str, text: str) -> int | None:
 
 
 def fuzzy_score(query: str, entry: Entry) -> int | None:
-    best = _subsequence_score(query, entry.name)
+    candidates: list[int] = []
+    name_score = _subsequence_score(query, entry.name)
+    if name_score is not None:
+        candidates.append(name_score)
+    if len(entry.path) > 1:
+        full_score = _subsequence_score(query, entry.full_name)
+        if full_score is not None:
+            candidates.append(max(1, full_score - 5))
     desc = _subsequence_score(query, entry.description)
     if desc is not None:
-        desc = desc // 2
-    if best is None:
-        return desc
-    return best if desc is None else max(best, desc)
+        candidates.append(desc // 2)
+    return max(candidates) if candidates else None
 
 
 def filter_entries(entries: list[Entry], query: str) -> list[Entry]:
     if not query.strip():
         return list(entries)
-    scored = [(fuzzy_score(query, e), i, e) for i, e in enumerate(entries)]
-    kept = [(s, i, e) for s, i, e in scored if s is not None]
-    kept.sort(key=lambda item: (-item[0], item[1]))
-    return [e for _s, _i, e in kept]
+    scored = [(fuzzy_score(query, e), len(e.path), i, e) for i, e in enumerate(entries)]
+    kept = [(s, depth, i, e) for s, depth, i, e in scored if s is not None]
+    kept.sort(key=lambda item: (-item[0], item[1], item[2]))
+    return [e for _s, _depth, _i, e in kept]
 
 
 def display_width(text: str) -> int:
@@ -278,11 +350,13 @@ def wrap_hard(text: str, width: int) -> list[str]:
 
 
 def word_wrap(text: str, width: int) -> list[str]:
-    """Greedy word wrap preserving leading indent; overlong words hard-break."""
+    """Greedy word wrap preserving leading indent; aligned short lines stay intact."""
     if width <= 0:
         return []
     if not text.strip():
         return [""]
+    if display_width(text) <= width:
+        return [text]
     indent = text[: len(text) - len(text.lstrip())]
     if len(indent) >= width:
         indent = indent[: max(0, width - 1)]
@@ -323,8 +397,14 @@ def compute_layout(cols: int, rows: int) -> tuple[Rect, Rect, Rect, Rect]:
     return header, sidebar, preview, footer
 
 
-def build_command_argv(command: str | Sequence[str], repo_root: Path, platform: str) -> list[str]:
+def build_command_argv(
+    command: str | Sequence[str],
+    repo_root: Path,
+    platform: str,
+    extra_args: Sequence[str] = (),
+) -> list[str]:
     parts = [command] if isinstance(command, str) else list(command)
+    parts.extend(extra_args)
     if platform == "windows":
         return [
             "pwsh",
@@ -338,6 +418,32 @@ def build_command_argv(command: str | Sequence[str], repo_root: Path, platform: 
 
 def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
+
+
+def _complete_arg_token(args_text: str, suggestions: Sequence[str]) -> str:
+    """Tab-complete or cycle the trailing token in an argument string."""
+    if not suggestions:
+        return args_text
+    if not args_text or args_text.endswith(" "):
+        return f"{args_text}{suggestions[0]} "
+    head, _, tail = args_text.rpartition(" ")
+    prefix = f"{head} " if head else ""
+    if tail in suggestions:
+        next_idx = (suggestions.index(tail) + 1) % len(suggestions)
+        return f"{prefix}{suggestions[next_idx]}"
+    matches = [token for token in suggestions if token.startswith(tail)]
+    if not matches:
+        return args_text
+    return f"{prefix}{matches[0]}"
+
+
+def _format_duration(seconds: float) -> str:
+    if seconds < 10:
+        return f"{seconds:.1f}s"
+    if seconds < 60:
+        return f"{int(seconds)}s"
+    mins, secs = divmod(int(seconds), 60)
+    return f"{mins}m{secs:02d}s"
 
 
 @dataclass
@@ -355,12 +461,38 @@ class AppState:
     output: list[str] = field(default_factory=list)
     output_title: str = ""
     output_code: int | None = None
+    output_started: float = 0.0
+    output_elapsed: float | None = None
     running: bool = False
     pending: Entry | None = None
     pending_action: str = ""
+    pending_args: tuple[str, ...] = ()
+    run_entry: Entry | None = None
+    run_args: tuple[str, ...] = ()
+    last_run_path: tuple[str, ...] = ()
+    last_run_args: tuple[str, ...] = ()
+    last_run_name: str = ""
+    editing_args: bool = False
+    args_text: str = ""
+    args_entry: Entry | None = None
+    args_error: str = ""
+    theme: str | None = None
     show_help: bool = False
     status: str = ""
     list_offset: int = 0
+
+    def active_theme(self) -> str:
+        candidate = self.theme if self.theme is not None else os.environ.get("OOOCONF_THEME", "default")
+        normalized = candidate.lower()
+        return normalized if normalized in cli_ui.THEME_COLORS else "default"
+
+    def cycle_theme(self) -> str:
+        current = self.active_theme()
+        idx = THEME_NAMES.index(current) if current in THEME_NAMES else 0
+        nxt = THEME_NAMES[(idx + 1) % len(THEME_NAMES)]
+        self.theme = nxt
+        self.status = f"theme: {nxt}"
+        return nxt
 
     @property
     def scope_entry(self) -> Entry | None:
@@ -381,8 +513,14 @@ class AppState:
         return list(node.children) if node is not None else list(self.entries)
 
     @property
+    def search_pool(self) -> list[Entry]:
+        return _iter_entries(self.visible_entries)
+
+    @property
     def filtered(self) -> list[Entry]:
-        return filter_entries(self.visible_entries, self.query)
+        if not self.query.strip():
+            return list(self.visible_entries)
+        return filter_entries(self.search_pool, self.query)
 
     @property
     def current(self) -> Entry | None:
@@ -413,38 +551,99 @@ class AppState:
         self.filtering = False
         self.preview_scroll = 0
         self.list_offset = 0
+        self.status = ""
         names = [e.name for e in self.visible_entries]
         self.cursor = names.index(left_name) if left_name in names else 0
         return True
 
-    def _decide_run(self, entry: Entry, external: bool) -> str:
+    def _decide_run(self, entry: Entry, external: bool, extra_args: Sequence[str] = ()) -> str:
+        args_tuple = tuple(extra_args)
         if not entry_applicable(entry, self.platforms):
             self.status = f"{entry.full_name} is not available on this platform"
             return "none"
         if entry.path == ("tui",):
             self.status = "already in the TUI"
             return "none"
-        if entry.path in CAPTURED_SAFE:
+        if is_captured_safe(entry.path, args_tuple):
+            self.run_entry = entry
+            self.run_args = args_tuple
             return "run_external" if external else "run_captured"
         self.pending = entry
         self.pending_action = "run_external"
+        self.pending_args = args_tuple
         return "confirm"
+
+    def _open_args_modal(self, entry: Entry) -> None:
+        if not entry_applicable(entry, self.platforms):
+            self.status = f"{entry.full_name} is not available on this platform"
+            return
+        if entry.path == ("tui",):
+            self.status = "already in the TUI"
+            return
+        self.editing_args = True
+        self.args_entry = entry
+        self.args_text = ""
+        self.args_error = ""
+
+    def _handle_args_key(self, key: str) -> str:
+        entry = self.args_entry
+        if entry is None:
+            self.editing_args = False
+            return "none"
+        if key == "ESC":
+            self.editing_args = False
+            self.args_entry = None
+            self.args_text = ""
+            self.args_error = ""
+            return "none"
+        if key == "BACKSPACE":
+            self.args_text = self.args_text[:-1]
+            self.args_error = ""
+            return "none"
+        if key == "TAB":
+            self.args_text = _complete_arg_token(self.args_text, entry.arg_suggestions)
+            self.args_error = ""
+            return "none"
+        if key == "ENTER":
+            try:
+                parsed = shlex.split(self.args_text)
+            except ValueError as exc:
+                self.args_error = str(exc)
+                return "none"
+            self.editing_args = False
+            self.args_entry = None
+            self.args_text = ""
+            self.args_error = ""
+            return self._decide_run(entry, external=False, extra_args=parsed)
+        if len(key) == 1 and key.isprintable():
+            self.args_text += key
+            self.args_error = ""
+        return "none"
 
     def handle_key(self, key: str, page: int = 10) -> str:
         """Mutate state for one normalized key; return an action token."""
         self._clamp_cursor()
+        prev_path = self.current.path if self.current is not None else None
+
         if self.show_help:
             self.show_help = False
             return "none"
+        if self.editing_args:
+            return self._handle_args_key(key)
         if self.pending is not None:
             if key in {"y", "Y", "ENTER"}:
-                action, self.pending = self.pending_action, None
+                action = self.pending_action
+                self.run_entry = self.pending
+                self.run_args = self.pending_args
+                self.pending = None
                 self.pending_action = ""
+                self.pending_args = ()
                 return action
             if key in {"n", "N", "ESC"}:
                 self.status = f"cancelled: {self.pending.full_name}"
                 self.pending = None
                 self.pending_action = ""
+                self.pending_args = ()
             return "none"
 
         if self.filtering:
@@ -454,20 +653,24 @@ class AppState:
                 self.filtering = False
                 self.query = ""
                 self.cursor = 0
+                self.preview_scroll = 0
             elif key == "BACKSPACE":
                 self.query = self.query[:-1]
                 self.cursor = 0
+                self.preview_scroll = 0
             elif key in {"UP", "DOWN", "PGUP", "PGDN"}:
                 pass  # handled by movement below
             elif len(key) == 1 and key.isprintable():
                 self.query += key
                 self.cursor = 0
+                self.preview_scroll = 0
                 return "none"
             else:
                 return "none"
             if key not in {"UP", "DOWN", "PGUP", "PGDN"}:
                 return "none"
 
+        self.status = ""
         items = self.filtered
         if key in {"UP", "k"} and self.focus == "list":
             self.cursor = max(0, self.cursor - 1)
@@ -478,7 +681,7 @@ class AppState:
             if entry is not None and entry.has_children:
                 self.enter_scope(entry)
                 return "none"
-        elif key in {"LEFT", "h"} and self.focus == "list":
+        elif key in {"LEFT", "h", "BACKSPACE"} and self.focus == "list":
             if self.go_up():
                 return "none"
         elif key == "PGUP":
@@ -511,9 +714,9 @@ class AppState:
                 self.preview_scroll = 10**9
             else:
                 self.output_follow = True
-        elif key in {"j"} and self.focus != "list":
+        elif key in {"DOWN", "j"} and self.focus != "list":
             self._scroll_by(1)
-        elif key in {"k"} and self.focus != "list":
+        elif key in {"UP", "k"} and self.focus != "list":
             self._scroll_by(-1)
         elif key == "TAB":
             if self.focus == "list":
@@ -522,10 +725,29 @@ class AppState:
                 self.focus = "output"
             else:
                 self.focus = "list"
+        elif key == "BTAB":
+            if self.focus == "list":
+                self.focus = "output" if self.output else "preview"
+            elif self.focus == "output":
+                self.focus = "preview"
+            else:
+                self.focus = "list"
         elif key == "/" and self.focus == "list":
             self.filtering = True
         elif key == "?":
             self.show_help = True
+        elif key in {"t", "T"}:
+            self.cycle_theme()
+            return "theme_changed"
+        elif key in {"a", "A"} and self.focus != "output":
+            entry = self.current
+            if entry is not None:
+                self._open_args_modal(entry)
+        elif key in {"r", "R"} and self._in_output() and self.last_run_path:
+            return "rerun_captured"
+        elif key in {"f", "F"} and self.focus == "output":
+            self.output_follow = not self.output_follow
+            self.status = "output follow: on" if self.output_follow else "output follow: paused"
         elif key == "ENTER":
             entry = self.current
             if self.focus == "output" and self._in_output():
@@ -544,8 +766,13 @@ class AppState:
                 self.focus = "list"
                 self.output.clear()
                 self.output_code = None
+                self.output_elapsed = None
             elif self.focus != "list":
                 self.focus = "list"
+            elif self.query:
+                self.query = ""
+                self.cursor = 0
+                self.preview_scroll = 0
             elif self.scope:
                 self.go_up()
         elif key == "q":
@@ -553,11 +780,16 @@ class AppState:
                 self.focus = "list"
                 self.output.clear()
                 self.output_code = None
+                self.output_elapsed = None
             elif self.focus != "list":
                 self.focus = "list"
             else:
                 return "quit"
+
         self._clamp_cursor()
+        new_path = self.current.path if self.current is not None else None
+        if new_path != prev_path:
+            self.preview_scroll = 0
         return "none"
 
     def _in_output(self) -> bool:
@@ -580,22 +812,80 @@ def _entry_platforms(platform: str) -> tuple[str, ...]:
     return ("linux", "macos")
 
 
+def _aliases_for(spec: CliSpec, name: str) -> list[str]:
+    return [alias for alias, target in spec.aliases().items() if target == name]
+
+
+def _strip_rendered_header(body_lines: list[str]) -> list[str]:
+    """Remove cli_ui.section's leading `== oooconf ...` banner and underline."""
+    if len(body_lines) >= 2:
+        first = body_lines[0].strip()
+        second = body_lines[1].strip()
+        if (first.startswith("oooconf") or _SECTION_BANNER_RE.match(first)) and _RULE_LINE_RE.match(second):
+            return body_lines[2:]
+    return body_lines
+
+
+def _preview_body_role(line: str) -> str:
+    if line.startswith("Usage:"):
+        return "usage"
+    stripped = line.strip()
+    if not stripped:
+        return "blank"
+    if stripped.startswith("#"):
+        return "muted"
+    if line.rstrip(":").rstrip() in {
+        "Examples",
+        "Options",
+        "Subcommands",
+        "Modes",
+        "Values",
+        "Aliases",
+        "Environment overrides",
+        "Global options",
+        "Output",
+        "Safety",
+        "Transport",
+        "Hosts",
+        "Exit codes",
+        "Bars",
+        "Themes",
+        "Window managers",
+    } or (line.endswith(":") and line[:1].isupper() and len(line) < 36):
+        return "heading"
+    if _HINT_LINE_RE.match(line):
+        return "hint"
+    return "plain"
+
+
 def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -> list[tuple[str, str]]:
     """(text, role) lines for the preview pane: identity, badges, help body."""
+    applicable = entry_applicable(entry, _entry_platforms(platform))
+    if not applicable:
+        mode_tag = "unavailable"
+    elif entry.has_children:
+        mode_tag = f"group ({len(entry.children)})"
+    elif entry.path in CAPTURED_SAFE:
+        mode_tag = "read-only"
+    else:
+        mode_tag = "mutating"
+
+    badge_parts = [f"[{' '.join(entry.platforms)}]", entry.handler_id, f"· {entry.group}", f"· {mode_tag}"]
+    if len(entry.path) == 1:
+        aliases = _aliases_for(spec, entry.name)
+        if aliases:
+            badge_parts.append(f"· aliases: {', '.join(aliases)}")
+
     lines: list[tuple[str, str]] = [
         (f"{cli_ui.cmd_icon(entry.path[0])}  oooconf {entry.full_name}", "title"),
         (entry.description, "desc"),
-        (
-            f"[{' '.join(entry.platforms)}]   {entry.handler_id}   · {entry.group}",
-            "badge",
-        ),
+        ("   ".join(badge_parts), "badge"),
         ("", "blank"),
     ]
-    if not entry_applicable(entry, _entry_platforms(platform)):
+    if not applicable:
         lines.append(
             (f"{_icon_prefix('warn')}Not available on this platform ({'/'.join(entry.platforms)} only).", "warn")
         )
-        lines.append(("", "blank"))
     elif entry.has_children:
         child_names = " ".join(child.name for child in entry.children)
         lines.append((f"{_icon_prefix('folder')}{len(entry.children)} subcommands: {child_names}", "info"))
@@ -605,45 +895,45 @@ def preview_lines(entry: Entry, spec: CliSpec, repo_root: Path, platform: str) -
                 "hint",
             )
         )
-        lines.append(("", "blank"))
     elif entry.path in CAPTURED_SAFE:
         lines.append(
             (
-                f"{_icon_prefix('enter')}Enter runs here and shows output · {_icon_prefix('terminal')}e runs in the terminal",
+                f"{_icon_prefix('enter')}Enter runs here and shows output · a args · {_icon_prefix('terminal')}e runs in the terminal",
                 "hint",
             )
         )
-        lines.append(("", "blank"))
     else:
-        lines.append((f"{_icon_prefix('enter')}Enter asks to confirm, then runs in the terminal", "hint"))
-        lines.append(("", "blank"))
+        lines.append(
+            (
+                f"{_icon_prefix('enter')}Enter asks to confirm, then runs in the terminal · a pass args",
+                "hint",
+            )
+        )
 
-    body = ""
-    if len(entry.path) == 1:
-        body = render_command(spec, entry.name, repo_root, platform=platform) or ""
+    lines.append(("", "rule"))
+
+    body = render_command(spec, entry.full_name, repo_root, platform=platform) or ""
+    used_fallback = False
     if not body:
         node = find_command_node(spec, entry.path)
         if node is not None:
-            fallback = _render_spec_fallback(entry.full_name, node)
-            body = f"== oooconf {entry.full_name}\n{'-' * (len(entry.full_name) + 11)}\n{fallback}\n"
-    body_lines = strip_ansi(body).splitlines()
-    # render_command prepends its own `oooconf <name>` section header (2 lines).
-    if len(body_lines) >= 2 and body_lines[0].strip().startswith("oooconf"):
-        body_lines = body_lines[2:]
+            body = _render_spec_fallback(entry.full_name, node)
+            used_fallback = True
+    body_lines = _strip_rendered_header(strip_ansi(body).splitlines())
+    if used_fallback:
+        # Header card already displays entry.description; drop duplicate line in fallback body.
+        deduped: list[str] = []
+        skipped_desc = False
+        for line in body_lines:
+            if not skipped_desc and line.strip() == entry.description.strip():
+                skipped_desc = True
+                if deduped and not deduped[-1].strip():
+                    deduped.pop()
+                continue
+            deduped.append(line)
+        body_lines = deduped
     for line in body_lines:
-        if line.startswith("Usage:"):
-            lines.append((line, "usage"))
-        elif line.rstrip(":").rstrip() in {
-            "Examples",
-            "Options",
-            "Subcommands",
-            "Modes",
-            "Values",
-            "Environment overrides",
-        } or (line.endswith(":") and line[:1].isupper() and len(line) < 32):
-            lines.append((line, "heading"))
-        else:
-            lines.append((line, "plain"))
+        lines.append((line, _preview_body_role(line)))
     return lines
 
 
@@ -726,8 +1016,8 @@ def _icon_prefix(name: str) -> str:
 
 def _frame_chars() -> dict[str, str]:
     if _nerd_enabled():
-        return {"tl": "╭", "tr": "╮", "bl": "╰", "br": "╯", "h": "─", "v": "│"}
-    return {"tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|"}
+        return {"tl": "╭", "tr": "╮", "bl": "╰", "br": "╯", "h": "─", "v": "│", "thumb": "┃"}
+    return {"tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|", "thumb": "#"}
 
 
 _PAIR_OK = False
@@ -745,6 +1035,7 @@ _ROLE_COLORS = {
     "warn": "warn",
     "fail": "fail",
     "muted": "muted",
+    "rule": "muted",
     "badge": "muted",
     "desc": "muted",
     "group": "muted",
@@ -764,7 +1055,7 @@ def _palette_roles(palette: dict[str, int] | None = None) -> dict[str, int]:
     }
 
 
-def _init_colors() -> None:
+def _init_colors(theme_name: str | None = None) -> None:
     global _PAIR_OK, _PAIRS
     _PAIRS = {}
     _PAIR_OK = False
@@ -786,7 +1077,8 @@ def _init_colors() -> None:
                 "hint": curses.COLOR_CYAN,
             }
         else:
-            roles = _palette_roles()
+            palette = cli_ui.THEME_COLORS.get(theme_name.lower()) if theme_name else None
+            roles = _palette_roles(palette)
         for i, (role, color) in enumerate(roles.items(), start=1):
             curses.init_pair(i, int(color), -1)
             _PAIRS[role] = i
@@ -828,7 +1120,27 @@ def _pad(text: str, width: int) -> str:
     return text + " " * missing if missing > 0 else text
 
 
-def _draw_panel(win: Any, rect: Rect, title: str, right_label: str = "", role: str = "muted") -> Rect:
+def _scrollbar_span(offset: int, page: int, total: int, track_h: int) -> tuple[int, int] | None:
+    """Compute (start_row, thumb_height) within a scrollbar track, or None if not needed."""
+    if total <= page or track_h <= 0 or page <= 0:
+        return None
+    thumb_h = max(1, min(track_h, round(track_h * page / total)))
+    max_off = max(1, total - page)
+    clamped = max(0, min(offset, max_off))
+    start = round((track_h - thumb_h) * clamped / max_off)
+    return start, thumb_h
+
+
+def _draw_panel(
+    win: Any,
+    rect: Rect,
+    title: str,
+    right_label: str = "",
+    role: str = "muted",
+    *,
+    right_role: str | None = None,
+    scroll: tuple[int, int, int] | None = None,
+) -> Rect:
     if rect.h < 3 or rect.w < 8:
         return rect
     for y in range(rect.y, rect.y + rect.h):
@@ -836,20 +1148,35 @@ def _draw_panel(win: Any, rect: Rect, title: str, right_label: str = "", role: s
     chars = _frame_chars()
     inner_w = max(0, rect.w - 2)
     left_piece = truncate(f" {title} ", inner_w) if title else ""
+    right_drawn_x: int | None = None
+    right_piece = ""
     if right_label:
-        right_piece = f" {right_label} "
-        if display_width(left_piece) + display_width(right_piece) <= inner_w:
-            gap = inner_w - display_width(left_piece) - display_width(right_piece)
-            middle = left_piece + chars["h"] * gap + right_piece
+        candidate = f" {right_label} "
+        if display_width(left_piece) + display_width(candidate) <= inner_w:
+            gap = inner_w - display_width(left_piece) - display_width(candidate)
+            middle = left_piece + chars["h"] * gap + candidate
+            right_piece = candidate
+            right_drawn_x = rect.x + 1 + display_width(left_piece) + gap
         else:
             middle = left_piece + chars["h"] * max(0, inner_w - display_width(left_piece))
     else:
         middle = left_piece + chars["h"] * max(0, inner_w - display_width(left_piece))
-    _add(win, rect.y, rect.x, chars["tl"] + middle + chars["tr"], _attr(role), rect.w)
-    for y in range(rect.y + 1, rect.y + rect.h - 1):
-        _add(win, y, rect.x, chars["v"], _attr("muted"))
-        _add(win, y, rect.x + rect.w - 1, chars["v"], _attr("muted"))
-    _add(win, rect.y + rect.h - 1, rect.x, chars["bl"] + chars["h"] * inner_w + chars["br"], _attr("muted"), rect.w)
+    border_attr = _attr(role)
+    _add(win, rect.y, rect.x, chars["tl"] + middle + chars["tr"], border_attr, rect.w)
+    if right_role and right_piece and right_drawn_x is not None:
+        _add(win, rect.y, right_drawn_x, right_piece, _attr(right_role), display_width(right_piece))
+
+    track_h = max(0, rect.h - 2)
+    thumb = _scrollbar_span(*scroll, track_h) if scroll is not None else None
+    thumb_attr = _attr("section" if role == "muted" else role)
+    for row_idx in range(track_h):
+        y = rect.y + 1 + row_idx
+        _add(win, y, rect.x, chars["v"], border_attr)
+        if thumb is not None and thumb[0] <= row_idx < thumb[0] + thumb[1]:
+            _add(win, y, rect.x + rect.w - 1, chars["thumb"], thumb_attr)
+        else:
+            _add(win, y, rect.x + rect.w - 1, chars["v"], border_attr)
+    _add(win, rect.y + rect.h - 1, rect.x, chars["bl"] + chars["h"] * inner_w + chars["br"], border_attr, rect.w)
     return Rect(rect.x + 2, rect.y + 1, max(1, rect.w - 4), max(1, rect.h - 2))
 
 
@@ -864,6 +1191,44 @@ def _sidebar_rows(state: AppState) -> list[tuple[str, Entry | str, int]]:
             last_group = entry.group
         rows.append(("entry", entry, idx))
     return rows
+
+
+def _entry_label(entry: Entry, state: AppState) -> str:
+    if not state.query.strip():
+        return entry.name
+    rel_path = entry.path[len(state.scope) :] if entry.path[: len(state.scope)] == state.scope else entry.path
+    if len(rel_path) <= 1:
+        return entry.name
+    sep = f" {_glyph('pointer')} "
+    return sep.join(rel_path)
+
+
+def _format_sidebar_line(marker: str, icon: str, label: str, suffix: str, width: int) -> str:
+    """Format a sidebar row with right-aligned suffix when width allows."""
+    left = f"{marker}{icon} {label}"
+    if not suffix:
+        return left
+    avail = width - display_width(left) - display_width(suffix)
+    if avail >= 1:
+        return f"{left}{' ' * avail}{suffix}"
+    return f"{left} {suffix}"
+
+
+def _output_line_role(line: str) -> str:
+    stripped = line.strip()
+    if not stripped:
+        return "blank"
+    if stripped.startswith(("[fail]", "[error]", "\uf057", "FAIL:", "ERROR:", "[stopped")):
+        return "fail"
+    if stripped.startswith(("[warn]", "\uf071", "WARN:")):
+        return "warn"
+    if stripped.startswith(("[ok]", "\uf00c", "PASS:", "OK:")):
+        return "ok"
+    if stripped.startswith(("[info]", "\uf05a", "INFO:")):
+        return "info"
+    if stripped.startswith(("==", "\uf054")) or _RULE_LINE_RE.match(stripped):
+        return "section"
+    return "plain"
 
 
 def _draw_modal(
@@ -887,8 +1252,8 @@ def _draw_modal(
         _add(win, y + i, x, " " * w, 0, w)
     _add(win, y, x, tl + horiz * max(0, w - 2) + tr, _attr("section"), w)
     for i in range(1, h - 1):
-        _add(win, y + i, x, vert, _attr("muted"))
-        _add(win, y + i, x + w - 1, vert, _attr("muted"))
+        _add(win, y + i, x, vert, _attr("section"))
+        _add(win, y + i, x + w - 1, vert, _attr("section"))
     _add(win, y + h - 1, x, bl + horiz * max(0, w - 2) + br, _attr("section"), w)
     for i, (text, role) in enumerate(lines[: h - 2]):
         if i == 0 and title_icon:
@@ -898,51 +1263,105 @@ def _draw_modal(
 
 HELP_LINES: tuple[tuple[str, str], ...] = (
     ("Keys", "title"),
-    ("  ↑ ↓ / j k    move · PgUp PgDn · g G top/bottom", "plain"),
-    ("  Enter / →    open subcommands, or run a leaf command", "plain"),
-    ("  ← / h        back to the parent command list", "plain"),
-    ("  /            fuzzy filter (type, Enter done, Esc clear)", "plain"),
-    ("  Tab          focus preview / output pane", "plain"),
-    ("  e            run the selected command in the terminal", "plain"),
-    ("  ?            this help · q quit · Ctrl-C stop a run", "plain"),
+    ("  ↑ ↓ / j k      move · PgUp PgDn · g G top/bottom", "plain"),
+    ("  Enter / →      open subcommands, or run a leaf command", "plain"),
+    ("  ← / h / Bksp   back to the parent command list", "plain"),
+    ("  /              fuzzy filter across commands & subcommands", "plain"),
+    ("  a              run selected command with custom args (Tab completes)", "plain"),
+    ("  e              run the selected command in the terminal", "plain"),
+    ("  Tab / S-Tab    cycle focus: list ↔ preview ↔ output", "plain"),
+    ("  r / f          in output: re-run command · toggle follow", "plain"),
+    ("  t              cycle color theme live", "plain"),
+    ("  ?              this help · q quit · Ctrl-C stop a run", "plain"),
     ("", "blank"),
-    ("Read-only leaves run here with live output; mutating ones ask first.", "muted"),
+    ("Read-only leaves (and --dry-run/--check) run here; mutating ones ask first.", "muted"),
     ("Theme: OOOCONF_THEME · Icons: OOOCONF_ASCII=1 · No color: NO_COLOR", "muted"),
 )
 
 
-def _footer_hint(state: AppState) -> tuple[str, str]:
+def _footer_hint(state: AppState, max_width: int | None = None) -> tuple[str, str]:
     """Context-sensitive key hint and its color role."""
     g = _TUI_GLYPHS_NERD if _nerd_enabled() else _TUI_GLYPHS_ASCII
+    caret = "▌" if _nerd_enabled() else "_"
+    if state.editing_args:
+        return (
+            f" {_icon_prefix('terminal')}args · Tab complete · {g['enter']} run · Esc cancel ",
+            "info",
+        )
     if state.filtering:
         return (
-            f" {g['search']} filter: /{state.query}▌   {g['enter']} done · {g['arrow_left']} clear · "
+            f" {g['search']} filter: /{state.query}{caret}   {g['enter']} done · {g['arrow_left']} clear · "
             f"{g['arrow_up']}{g['arrow_down']} move ",
             "muted",
         )
     if state.running:
-        return f" {_icon_prefix('terminal')}running… · Ctrl-C stop ", "warn"
+        return (
+            f" {_icon_prefix('terminal')}running… · {g['arrow_up']}{g['arrow_down']} scroll · f follow · Ctrl-C stop ",
+            "warn",
+        )
     if state._in_output():
-        return f" {g['arrow_left']} back to list · {g['arrow_up']}{g['arrow_down']} scroll ", "muted"
+        follow_state = "on" if state.output_follow else "paused"
+        return (
+            f" {g['arrow_left']} back to list · {g['arrow_up']}{g['arrow_down']} scroll · "
+            f"r re-run · f follow ({follow_state}) ",
+            "muted",
+        )
     if state.status:
         return f" {_icon_prefix('info')}{state.status} ", "warn"
+    if state.focus == "preview":
+        return (
+            f" {g['arrow_up']}{g['arrow_down']} scroll preview · PgUp/PgDn page · "
+            f"a args · {_icon_prefix('pane')}Tab list · {g['help']} help ",
+            "muted",
+        )
     entry = state.current
-    parts: list[str] = []
+    parts: list[tuple[str, int]] = []  # (label, priority: lower drops first when narrow)
     if state.scope:
-        parts.append(f"{g['arrow_left']} back")
-    parts.append(f"{g['arrow_up']}{g['arrow_down']} navigate")
-    parts.append(f"{g['search']} filter")
+        parts.append((f"{g['arrow_left']} back", 5))
+    parts.append((f"{g['arrow_up']}{g['arrow_down']} navigate", 5))
+    parts.append((f"{g['search']} filter", 4))
     if entry is not None and entry.has_children:
-        parts.append(f"{g['enter']} open subcommands")
+        parts.append((f"{g['enter']} open subcommands", 5))
     elif entry is not None and entry.path in CAPTURED_SAFE:
-        parts.append(f"{g['enter']} run here")
+        parts.append((f"{g['enter']} run here", 5))
     elif entry is not None:
-        parts.append(f"{g['enter']} run in terminal")
-    parts.append(f"{_icon_prefix('terminal')}terminal")
-    parts.append(f"{_icon_prefix('pane')}pane")
-    parts.append(f"{g['help']} help")
-    parts.append(f"{g['power']} quit")
-    return " " + " · ".join(parts) + " ", "muted"
+        parts.append((f"{g['enter']} run in terminal", 5))
+    parts.append(("a args", 2))
+    parts.append((f"{_icon_prefix('terminal')}terminal", 3))
+    parts.append((f"{_icon_prefix('pane')}pane", 1))
+    parts.append((f"{_icon_prefix('theme')}t theme", 0))
+    parts.append((f"{g['help']} help", 5))
+    parts.append((f"{g['power']} quit", 5))
+
+    kept = list(parts)
+    if max_width is not None:
+        for drop_prio in range(4):
+            rendered = " " + " · ".join(label for label, _p in kept) + " "
+            if display_width(rendered) <= max_width:
+                break
+            kept = [(label, prio) for label, prio in kept if prio > drop_prio]
+    return " " + " · ".join(label for label, _p in kept) + " ", "muted"
+
+
+def _wrap_preview(entry: Entry, spec: CliSpec, repo_root: Path, platform: str, width: int) -> list[tuple[str, str]]:
+    lines = preview_lines(entry, spec, repo_root, platform)
+    rule_char = "─" if _nerd_enabled() else "-"
+    wrapped: list[tuple[str, str]] = []
+    for text, role in lines:
+        if role == "rule":
+            wrapped.append((rule_char * max(1, width), "muted"))
+        else:
+            wrapped.extend((chunk, role) for chunk in (word_wrap(text, width) if text else [""]))
+    return wrapped
+
+
+def _wrap_output(output: Sequence[str], width: int) -> list[tuple[str, str]]:
+    wrapped: list[tuple[str, str]] = []
+    for line in output:
+        role = _output_line_role(line)
+        chunks = wrap_hard(line, width) or [""]
+        wrapped.extend((chunk, role) for chunk in chunks)
+    return wrapped
 
 
 def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: str) -> None:
@@ -950,8 +1369,7 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
     if rows < 3 or cols < 10:
         return
     header, sidebar, preview, footer = compute_layout(cols, rows)
-    theme_key = os.environ.get("OOOCONF_THEME", "default").lower()
-    theme = theme_key if theme_key in cli_ui.THEME_COLORS else "default"
+    theme = state.active_theme()
     now = time.strftime("%H:%M")
     plat = state.platforms[0]
     left = f" {_icon_prefix('terminal')}oooconf — control center"
@@ -973,24 +1391,38 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
         side_rect = sidebar
         preview_rect = preview
 
-    # Sidebar
+    # Sidebar layout & scroll pre-computation so the panel border draws the scrollbar.
     shown = state.filtered
+    total_count = len(state.search_pool) if state.query.strip() else len(state.visible_entries)
     crumb = f" {_glyph('pointer')} ".join(("oooconf", *state.scope)) if state.scope else "COMMANDS"
-    count = f"{len(shown)}/{len(state.visible_entries)}"
-    inner = _draw_panel(win, side_rect, crumb, count)
-    row_y = inner.y
-    if state.query or state.filtering:
-        prompt = f"/{state.query}" + ("▌" if state.filtering else "")
-        _add(win, row_y, inner.x, prompt, _attr("info"), inner.w)
-        row_y += 1
+    count = f"{len(shown)}/{total_count}"
     body_rows = _sidebar_rows(state)
-    visible_h = max(1, inner.y + inner.h - row_y)
+    inner_h_est = max(1, side_rect.h - 2)
+    filter_rows = 1 if (state.query or state.filtering) else 0
+    visible_h = max(1, inner_h_est - filter_rows)
     cursor_row = next((i for i, r in enumerate(body_rows) if r[2] == state.cursor), 0)
     state.list_offset = max(0, min(state.list_offset, max(0, len(body_rows) - visible_h)))
     if cursor_row < state.list_offset:
         state.list_offset = cursor_row
     elif cursor_row >= state.list_offset + visible_h:
         state.list_offset = cursor_row - visible_h + 1
+
+    side_role = "section" if state.focus == "list" else "muted"
+    inner = _draw_panel(
+        win,
+        side_rect,
+        crumb,
+        count,
+        role=side_role,
+        scroll=(state.list_offset, visible_h, len(body_rows)),
+    )
+    row_y = inner.y
+    if state.query or state.filtering:
+        caret = "▌" if _nerd_enabled() else "_"
+        prompt = f"/{state.query}" + (caret if state.filtering else "")
+        _add(win, row_y, inner.x, prompt, _attr("info"), inner.w)
+        row_y += 1
+    visible_h = max(1, inner.y + inner.h - row_y)
     for slot in range(visible_h):
         i = state.list_offset + slot
         if i >= len(body_rows):
@@ -1002,44 +1434,86 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
             continue
         assert isinstance(payload, Entry)
         entry = payload
-        selected = idx == state.cursor and state.focus == "list"
+        is_current = idx == state.cursor
+        selected = is_current and state.focus == "list"
         dim = not entry_applicable(entry, state.platforms)
-        marker = f"{_glyph('pointer')} " if idx == state.cursor else "  "
+        marker = f"{_glyph('pointer')} " if is_current else "  "
         if len(entry.path) == 1:
             icon = cli_ui.cmd_icon(entry.path[0])
         else:
             icon = _glyph("folder") if entry.has_children else _glyph("file")
-        suffix = ""
+        suffix_parts: list[str] = []
         if entry.has_children:
-            suffix += f" {_glyph('pointer')}{len(entry.children)}"
+            suffix_parts.append(f"{_glyph('pointer')}{len(entry.children)}")
         if dim:
-            suffix += f" ·{entry.platforms[0]}"
-        text = f"{marker}{icon} {entry.name}{suffix}"
+            suffix_parts.append(f"·{entry.platforms[0]}")
+        suffix = " ".join(suffix_parts)
+        label = _entry_label(entry, state)
+        text = _format_sidebar_line(marker, icon, label, suffix, max(1, inner.w - 1))
         if selected:
             _add(win, y, inner.x, _pad(" " + text, inner.w), _attr("selected"), inner.w)
+        elif is_current:
+            _add(win, y, inner.x + 1, text, _attr("info"), inner.w - 1)
         else:
             _add(win, y, inner.x + 1, text, _attr("muted" if dim else "plain"), inner.w - 1)
     if not shown:
         _add(win, row_y, inner.x + 1, "no match — Esc clears filter", _attr("warn"), inner.w - 1)
 
-    # Preview / output
-    output_active = state._in_output() and (state.output or state.running)
+    # Preview / output pane
+    output_active = state._in_output() and (state.output or state.running or state.output_code is not None)
+    pane_w_est = max(1, preview_rect.w - 4)
+    pane_h_est = max(1, preview_rect.h - 2)
     if output_active:
+        wrapped_out = _wrap_output(state.output, pane_w_est)
+        out_body_h = max(1, pane_h_est - 1)
+        if state.output_follow:
+            state.output_scroll = max(0, len(wrapped_out) - out_body_h)
+        max_out_scroll = max(0, len(wrapped_out) - out_body_h)
+        state.output_scroll = min(state.output_scroll, max_out_scroll)
         panel_title = "Output"
         if state.running:
             panel_right = "running"
+            right_role = "warn"
+            pane_role = "warn"
         elif state.output_code is not None:
-            panel_right = f"exit {state.output_code}"
+            follow_tag = "" if state.output_follow else " · paused"
+            panel_right = f"exit {state.output_code}{follow_tag}"
+            right_role = "ok" if state.output_code == 0 else "fail"
+            pane_role = "section" if state.focus == "output" else "muted"
         else:
             panel_right = ""
-    else:
-        panel_title = "Preview"
-        panel_right = ""
-    pane_inner = _draw_panel(win, preview_rect, panel_title, panel_right)
-    if output_active:
-        _draw_output(win, state, pane_inner.x, pane_inner.y, pane_inner.w, pane_inner.h)
+            right_role = None
+            pane_role = "section" if state.focus == "output" else "muted"
+        pane_inner = _draw_panel(
+            win,
+            preview_rect,
+            panel_title,
+            panel_right,
+            role=pane_role,
+            right_role=right_role,
+            scroll=(state.output_scroll, out_body_h, len(wrapped_out)),
+        )
+        _draw_output(win, state, pane_inner.x, pane_inner.y, pane_inner.w, pane_inner.h, wrapped=wrapped_out)
     else:
         current = state.current
+        wrapped_prev = _wrap_preview(current, spec, repo_root, platform, pane_w_est) if current is not None else []
+        max_prev_scroll = max(0, len(wrapped_prev) - pane_h_est)
+        state.preview_scroll = min(state.preview_scroll, max_prev_scroll)
+        panel_title = "Preview"
+        if len(wrapped_prev) > pane_h_est:
+            end_line = min(len(wrapped_prev), state.preview_scroll + pane_h_est)
+            panel_right = f"{state.preview_scroll + 1}-{end_line}/{len(wrapped_prev)}"
+        else:
+            panel_right = ""
+        pane_role = "section" if state.focus == "preview" else "muted"
+        pane_inner = _draw_panel(
+            win,
+            preview_rect,
+            panel_title,
+            panel_right,
+            role=pane_role,
+            scroll=(state.preview_scroll, pane_h_est, len(wrapped_prev)),
+        )
         if current is not None:
             _draw_preview(
                 win,
@@ -1052,38 +1526,69 @@ def draw(win: Any, state: AppState, spec: CliSpec, repo_root: Path, platform: st
                 pane_inner.y,
                 pane_inner.w,
                 pane_inner.h,
+                wrapped=wrapped_prev,
             )
 
     # Footer
-    hint, hint_role = _footer_hint(state)
+    hint, hint_role = _footer_hint(state, max_width=cols)
     _add(win, footer.y, 0, _pad(hint, cols), _attr(hint_role), cols)
 
+    caret = "▌" if _nerd_enabled() else "_"
     if state.show_help:
-        _draw_modal(win, cols, rows, list(HELP_LINES), 72, title_icon=_icon_prefix("keyboard").strip())
+        _draw_modal(win, cols, rows, list(HELP_LINES), 78, title_icon=_icon_prefix("keyboard").strip())
+    if state.editing_args and state.args_entry is not None:
+        suggestions = state.args_entry.arg_suggestions
+        chips = "  ".join(suggestions[:8]) + ("  …" if len(suggestions) > 8 else "") if suggestions else "(none)"
+        modal_lines: list[tuple[str, str]] = [
+            (f"Arguments for oooconf {state.args_entry.full_name}", "title"),
+            ("", "blank"),
+            (f"> {state.args_text}{caret}", "info"),
+            ("", "blank"),
+            (f"Options/values: {chips}", "muted"),
+        ]
+        if state.args_error:
+            modal_lines.append((f"{_icon_prefix('warn')}{state.args_error}", "fail"))
+        else:
+            modal_lines.append(("  Tab complete   Enter run   Esc cancel", "hint"))
+        _draw_modal(win, cols, rows, modal_lines, 72, title_icon=_icon_prefix("terminal").strip())
     if state.pending is not None:
+        cmd_line = state.pending.full_name
+        if state.pending_args:
+            cmd_line = f"{cmd_line} {shlex.join(state.pending_args)}"
         _draw_modal(
             win,
             cols,
             rows,
             [
-                (f"Run oooconf {state.pending.full_name}?", "title"),
+                (f"Run oooconf {cmd_line}?", "title"),
                 ("", "blank"),
                 ("This may change files or state and runs in", "plain"),
                 ("your terminal, with its own prompts.", "plain"),
                 ("", "blank"),
                 ("  y / Enter   run      n / Esc   cancel", "warn"),
             ],
-            58,
+            64,
             title_icon=_icon_prefix("warn").strip(),
         )
     win.refresh()
 
 
-def _draw_preview(win, state, entry, spec, repo_root, platform, x, y, w, h) -> None:
-    lines = preview_lines(entry, spec, repo_root, platform)
-    wrapped: list[tuple[str, str]] = []
-    for text, role in lines:
-        wrapped.extend((chunk, role) for chunk in (word_wrap(text, w) if text else [""]))
+def _draw_preview(
+    win,
+    state,
+    entry,
+    spec,
+    repo_root,
+    platform,
+    x,
+    y,
+    w,
+    h,
+    *,
+    wrapped: list[tuple[str, str]] | None = None,
+) -> None:
+    if wrapped is None:
+        wrapped = _wrap_preview(entry, spec, repo_root, platform, w)
     max_scroll = max(0, len(wrapped) - h)
     state.preview_scroll = min(state.preview_scroll, max_scroll)
     for slot in range(h):
@@ -1094,22 +1599,37 @@ def _draw_preview(win, state, entry, spec, repo_root, platform, x, y, w, h) -> N
         _add(win, y + slot, x, text, _attr(role), w)
 
 
-def _draw_output(win, state, x, y, w, h) -> None:
+def _draw_output(
+    win,
+    state,
+    x,
+    y,
+    w,
+    h,
+    *,
+    wrapped: list[tuple[str, str]] | None = None,
+) -> None:
     frame = SPINNER_FRAMES if _nerd_enabled() else ASCII_SPINNER_FRAMES
     tick = int(time.monotonic() * 10) % len(frame)
     title = state.output_title or "output"
     if state.running:
-        _add(win, y, x, f"{frame[tick]} {title} — running  Ctrl-C stop", _attr("warn"), w)
+        elapsed = (
+            f" ({_format_duration(max(0.0, time.monotonic() - state.output_started))})" if state.output_started else ""
+        )
+        _add(win, y, x, f"{frame[tick]} {title} — running{elapsed}  Ctrl-C stop", _attr("warn"), w)
         body_y = y + 1
     else:
         role = "ok" if state.output_code == 0 else "fail"
         status_prefix = _icon_prefix("check" if state.output_code == 0 else "fail")
-        _add(win, y, x, f"{status_prefix}{title} — exit {state.output_code}", _attr(role), w)
+        elapsed = f" ({_format_duration(state.output_elapsed)})" if state.output_elapsed is not None else ""
+        _add(win, y, x, f"{status_prefix}{title} — exit {state.output_code}{elapsed}", _attr(role), w)
         body_y = y + 1
     body_h = max(1, h - 1)
-    wrapped: list[str] = []
-    for line in state.output:
-        wrapped.extend(wrap_hard(line, w) or [""])
+    if wrapped is None:
+        wrapped = _wrap_output(state.output, w)
+    if not wrapped and not state.running:
+        _add(win, body_y, x, "(no output)", _attr("muted"), w)
+        return
     if state.output_follow:
         state.output_scroll = max(0, len(wrapped) - body_h)
     max_scroll = max(0, len(wrapped) - body_h)
@@ -1118,7 +1638,8 @@ def _draw_output(win, state, x, y, w, h) -> None:
         i = state.output_scroll + slot
         if i >= len(wrapped):
             break
-        _add(win, body_y + slot, x, wrapped[i], 0, w)
+        text, line_role = wrapped[i]
+        _add(win, body_y + slot, x, text, _attr(line_role), w)
 
 
 def _key_name(key: int) -> str:
@@ -1136,6 +1657,9 @@ def _key_name(key: int) -> str:
         curses.KEY_BACKSPACE: "BACKSPACE",
         curses.KEY_RESIZE: "RESIZE",
     }
+    btab = getattr(curses, "KEY_BTAB", None)
+    if isinstance(btab, int):
+        mapping[btab] = "BTAB"
     if key in mapping:
         return mapping[key]
     if key == 27:
@@ -1153,15 +1677,31 @@ def _key_name(key: int) -> str:
     return ""
 
 
-def _run_captured(win, state: AppState, argv: list[str], name: str, ctx: _Ctx) -> str:
+def _run_captured(
+    win,
+    state: AppState,
+    argv: list[str],
+    name: str,
+    ctx: _Ctx,
+    *,
+    path: tuple[str, ...] = (),
+    extra_args: tuple[str, ...] = (),
+) -> str:
     state.output = []
-    state.output_title = f"oooconf {name}"
+    display_name = f"{name} {shlex.join(extra_args)}" if extra_args else name
+    state.output_title = f"oooconf {display_name}"
     state.output_code = None
     state.output_follow = True
     state.output_scroll = 0
+    state.output_started = time.monotonic()
+    state.output_elapsed = None
     state.running = True
     state.focus = "output"
     state.status = ""
+    if path:
+        state.last_run_path = path
+        state.last_run_args = extra_args
+        state.last_run_name = name
     lines_q: queue.Queue[str] = queue.Queue()
     env = {**os.environ, "OOOCONF_TUI_INNER": "1"}
     proc = subprocess.Popen(
@@ -1191,6 +1731,7 @@ def _run_captured(win, state: AppState, argv: list[str], name: str, ctx: _Ctx) -
             while not lines_q.empty():
                 state.output.append(strip_ansi(lines_q.get_nowait()))
             state.output_code = proc.returncode
+            state.output_elapsed = max(0.0, time.monotonic() - state.output_started)
             state.running = False
             break
         draw(win, state, ctx.spec, ctx.repo_root, ctx.platform)
@@ -1200,18 +1741,38 @@ def _run_captured(win, state: AppState, argv: list[str], name: str, ctx: _Ctx) -
             raw = -1
         if raw == -1:
             continue
-        if _key_name(raw) == "CTRL_C" or raw == ord("q"):
+        k = _key_name(raw)
+        if k == "CTRL_C" or raw == ord("q"):
             proc.terminate()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 state.output_code = proc.wait(timeout=5)
             if state.output_code is None:
                 proc.kill()
                 state.output_code = proc.wait()
+            state.output_elapsed = max(0.0, time.monotonic() - state.output_started)
             state.running = False
             state.output.append(f"[stopped — exit {state.output_code}]")
             result = "none"
             break
-    state.status = f"{name} finished (exit {state.output_code})"
+        rows, _cols = win.getmaxyx()
+        page = max(1, (rows - 4) // 2)
+        if k in {"UP", "k"}:
+            state._scroll_by(-1)
+        elif k in {"DOWN", "j"}:
+            state._scroll_by(1)
+        elif k == "PGUP":
+            state.output_scroll = max(0, state.output_scroll - page)
+            state.output_follow = False
+        elif k == "PGDN":
+            state.output_scroll += page
+        elif k in {"g", "HOME"}:
+            state.output_scroll = 0
+            state.output_follow = False
+        elif k in {"G", "END"}:
+            state.output_follow = True
+        elif k in {"f", "F"}:
+            state.output_follow = not state.output_follow
+    state.status = f"{display_name} finished (exit {state.output_code})"
     with contextlib.suppress(Exception):
         win.timeout(-1)
     return result
@@ -1239,7 +1800,7 @@ def _curses_main(stdscr: Any, ctx: _Ctx, state: AppState) -> int:
         curses.curs_set(0)
     stdscr.keypad(True)
     stdscr.timeout(100)
-    _init_colors()
+    _init_colors(state.active_theme())
     draw(stdscr, state, ctx.spec, ctx.repo_root, ctx.platform)
     while True:
         try:
@@ -1256,15 +1817,48 @@ def _curses_main(stdscr: Any, ctx: _Ctx, state: AppState) -> int:
             continue
         rows, _cols = stdscr.getmaxyx()
         action = state.handle_key(key, page=max(1, (rows - 4) // 2))
-        entry = state.current
-        if entry is not None and action == "run_external":
-            argv = build_command_argv(entry.path, ctx.repo_root, map_platform(ctx.platform))
-            raise _ExternalRun(argv, entry.full_name)
-        if action == "quit":
+        if action == "theme_changed":
+            _init_colors(state.active_theme())
+        elif action == "quit":
             return 0
-        if entry is not None and action == "run_captured":
-            argv = build_command_argv(entry.path, ctx.repo_root, map_platform(ctx.platform))
-            _run_captured(stdscr, state, argv, entry.full_name, ctx)
+        elif action == "rerun_captured" and state.last_run_path:
+            argv = build_command_argv(
+                state.last_run_path,
+                ctx.repo_root,
+                map_platform(ctx.platform),
+                extra_args=state.last_run_args,
+            )
+            _run_captured(
+                stdscr,
+                state,
+                argv,
+                state.last_run_name or " ".join(state.last_run_path),
+                ctx,
+                path=state.last_run_path,
+                extra_args=state.last_run_args,
+            )
+        else:
+            entry = state.run_entry or state.current
+            extra = state.run_args
+            if entry is not None and action == "run_external":
+                state.run_entry = None
+                state.run_args = ()
+                argv = build_command_argv(entry.path, ctx.repo_root, map_platform(ctx.platform), extra_args=extra)
+                label = f"{entry.full_name} {shlex.join(extra)}" if extra else entry.full_name
+                raise _ExternalRun(argv, label)
+            if entry is not None and action == "run_captured":
+                state.run_entry = None
+                state.run_args = ()
+                argv = build_command_argv(entry.path, ctx.repo_root, map_platform(ctx.platform), extra_args=extra)
+                _run_captured(
+                    stdscr,
+                    state,
+                    argv,
+                    entry.full_name,
+                    ctx,
+                    path=entry.path,
+                    extra_args=extra,
+                )
         draw(stdscr, state, ctx.spec, ctx.repo_root, ctx.platform)
 
 
@@ -1282,7 +1876,7 @@ def run_tui(spec: CliSpec, repo_root: Path, platform: str) -> int:
         try:
             return curses.wrapper(lambda s: _curses_main(s, ctx, state))
         except _ExternalRun as external:
-            print(f"\n▸ oooconf {external.name}  (in your terminal)\n")
+            print(f"\n{_glyph('pointer')} oooconf {external.name}  (in your terminal)\n")
             env = {**os.environ, "OOOCONF_TUI_INNER": "1"}
             completed = subprocess.run(external.argv, env=env, check=False)
             state.status = f"oooconf {external.name} finished (exit {completed.returncode})"
@@ -1295,6 +1889,7 @@ def run_tui(spec: CliSpec, repo_root: Path, platform: str) -> int:
                 return int(completed.returncode)
             state.output.clear()
             state.output_code = None
+            state.output_elapsed = None
             state.focus = "list"
             continue
 

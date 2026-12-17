@@ -67,6 +67,39 @@ def test_arrow_key_and_read_key_decoding(monkeypatch: pytest.MonkeyPatch) -> Non
     win.getch.side_effect = [27, ord("["), ord("Z")]
     assert tui._read_key(win) == 27
 
+    # Extended CSI sequences: Home, End, BackTab, PgUp, PgDn, Delete.
+    ext_curses = SimpleNamespace(
+        KEY_UP=259,
+        KEY_DOWN=258,
+        KEY_RIGHT=261,
+        KEY_LEFT=260,
+        KEY_HOME=262,
+        KEY_END=360,
+        KEY_BTAB=353,
+        KEY_PPAGE=339,
+        KEY_NPAGE=338,
+        KEY_DC=330,
+    )
+    monkeypatch.setattr(tui, "curses", ext_curses)
+    for seq, expected in [
+        ([27, ord("["), ord("H")], 262),
+        ([27, ord("["), ord("F")], 360),
+        ([27, ord("["), ord("Z")], 353),
+        ([27, ord("["), ord("1"), ord("~")], 262),
+        ([27, ord("["), ord("3"), ord("~")], 330),
+        ([27, ord("["), ord("4"), ord("~")], 360),
+        ([27, ord("["), ord("5"), ord("~")], 339),
+        ([27, ord("["), ord("6"), ord("~")], 338),
+        ([27, ord("["), ord("7"), ord("~")], 262),
+        ([27, ord("["), ord("8"), ord("~")], 360),
+        ([27, ord("["), ord("5"), ord("x")], 27),  # missing trailing ~
+    ]:
+        win.getch.side_effect = seq
+        assert tui._read_key(win) == expected
+
+    monkeypatch.setattr(tui, "_CURSES_AVAILABLE", False)
+    assert tui._csi_key(ord("H")) is None
+
 
 def test_interactive_select_and_confirm_non_tty_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     assert tui.interactive_select([]) is None
@@ -91,19 +124,30 @@ def test_interactive_select_and_confirm_non_tty_and_errors(monkeypatch: pytest.M
     assert tui.confirm("Proceed?") is None
 
 
-def _make_fake_curses(keys: list[int]):
+def _make_fake_curses(keys: list[int | Exception], *, lines: int = 24, cols: int = 80):
     win = MagicMock()
     key_iter = iter(keys)
-    win.getch.side_effect = lambda: next(key_iter)
+
+    def _next_key():
+        item = next(key_iter)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    win.getch.side_effect = _next_key
     stdscr = MagicMock()
     fake_curses = SimpleNamespace(
         error=RuntimeError,
-        LINES=24,
-        COLS=80,
+        LINES=lines,
+        COLS=cols,
         KEY_UP=259,
         KEY_DOWN=258,
         KEY_LEFT=260,
         KEY_RIGHT=261,
+        KEY_PPAGE=339,
+        KEY_NPAGE=338,
+        KEY_HOME=262,
+        KEY_END=360,
         A_REVERSE=1,
         A_NORMAL=0,
         A_BOLD=4,
@@ -112,6 +156,7 @@ def _make_fake_curses(keys: list[int]):
         noecho=MagicMock(),
         cbreak=MagicMock(),
         start_color=MagicMock(),
+        curs_set=MagicMock(),
         newwin=MagicMock(return_value=win),
         nocbreak=MagicMock(),
         echo=MagicMock(),
@@ -139,12 +184,61 @@ def test_curses_select_navigation_toggle_all_none_and_cancel(monkeypatch: pytest
     assert tui.interactive_select(["alpha"]) is None
 
 
-def test_curses_confirm_toggle_and_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_curses_select_scroll_paging_deselect_narrow_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    items = [f"item-{i:02d}" for i in range(12)]
+    # Trigger: error retry, G (end -> scroll down), g (home -> scroll up),
+    # PGDN, PGUP, toggle on then toggle off, toggle on then h deselect, G + space + Enter
+    keys: list[int | Exception] = [
+        RuntimeError("timeout"),
+        ord("G"),
+        ord("g"),
+        338,  # KEY_NPAGE
+        339,  # KEY_PPAGE
+        ord(" "),
+        ord(" "),
+        ord(" "),
+        ord("h"),
+        ord("G"),
+        ord(" "),
+        ord("\n"),
+    ]
+    fake_curses, _, win = _make_fake_curses(keys, lines=8, cols=30)
+    monkeypatch.setenv("OOOCONF_ASCII", "1")
+    monkeypatch.setattr(tui, "_CURSES_AVAILABLE", True)
+    monkeypatch.setattr(tui, "curses", fake_curses)
+    monkeypatch.setattr(tui, "is_interactive", lambda: True)
+
+    result = tui.interactive_select(items, title="Long List")
+    assert result == ["item-11"]
+    # Width must be clamped safely to terminal columns - 2 (<= 28)
+    _h, w, _y, _x = fake_curses.newwin.call_args.args
+    assert w <= 28
+    # ASCII mode uses ^ and v scroll indicators
+    written = [call.args[2] for call in win.addstr.call_args_list]
+    assert any(text == "v" for text in written)
+    assert any(text == "^" for text in written)
+
+
+def test_curses_confirm_toggle_shortcuts_and_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
     # Start default=False -> toggle with right arrow -> confirm True
-    fake_curses, _, _ = _make_fake_curses([261, ord("\n")])
+    fake_curses, _, _ = _make_fake_curses([RuntimeError("retry"), 261, ord("\n")], cols=30)
     monkeypatch.setattr(tui, "_CURSES_AVAILABLE", True)
     monkeypatch.setattr(tui, "curses", fake_curses)
     assert tui.confirm("Continue?", default=False) is True
+
+    # Direct y/n shortcuts
+    fake_y, _, _ = _make_fake_curses([ord("y")])
+    monkeypatch.setattr(tui, "curses", fake_y)
+    assert tui.confirm("Proceed?", default=False) is True
+
+    fake_n, _, _ = _make_fake_curses([ord("N")])
+    monkeypatch.setattr(tui, "curses", fake_n)
+    assert tui.confirm("Proceed?", default=True) is False
+
+    # Tab toggles default
+    fake_tab, _, _ = _make_fake_curses([9, ord("\n")])
+    monkeypatch.setattr(tui, "curses", fake_tab)
+    assert tui.confirm("Proceed?", default=True) is False
 
     # Cancel with bare ESC (followed by -1 timeout on sequence lookahead) -> None
     fake_curses_esc, _, _ = _make_fake_curses([27, -1])

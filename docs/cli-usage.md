@@ -66,27 +66,41 @@ The default window-manager and bar choices are stored in ignored local shell ove
 ## Interactive TUI dashboard
 
 `oooconf tui` opens a full-screen terminal dashboard listing every command
-by group, with fuzzy filtering (`/`), a live help preview, and keyboard flow:
+by group, with recursive fuzzy filtering (`/`), a live help preview, inline
+argument execution (`a`), live theme switching (`t`), and full keyboard flow:
 
-- `↑`/`↓` or `j`/`k` move, `PgUp`/`PgDn` page, `g`/`G` jump to top/bottom
+- `↑`/`↓` or `j`/`k` move (and scroll the focused preview/output pane),
+  `PgUp`/`PgDn` page, `g`/`G` or `Home`/`End` jump to top/bottom
 - `Enter` or `→` opens a command's subcommands (`agents`, `secrets`,
   `snapshot`, `shell`, `wm`, `fleet`); `←`/`h`/`Backspace` returns to the
   parent list with the cursor on the child you came from
-- `Tab` focuses the preview pane; `?` shows the key help overlay; `q` quits
+- `/` fuzzy-filters both the current level and nested subcommands beneath it
+  (e.g. `/mcp` or `/unlock`); `Esc` clears the active filter
+- `Tab` / `Shift+Tab` cycles focus across list, preview, and output panes
+  with active-panel borders and scrollbars; `?` shows the key help overlay;
+  `q` backs out or quits
 - `Enter` on a leaf runs it: read-only commands (such as `doctor`, `status`,
-  `plan`, `dry-run`, `version`, `agents mcp status`, `secrets list`,
-  `wm bar status`) stream output into the pane with a spinner (Ctrl-C stops
-  the run); mutating commands ask for confirmation, then run in your
-  terminal so their own prompts and pickers keep working; the TUI returns
-  after you press Enter at the prompt
+  `plan`, `dry-run`, `version`, `agents mcp status`, `agents skills view`,
+  `secrets list`, `wm bar status`) stream colorized output into the pane with
+  a spinner and elapsed timer (scrollable live; `r` re-runs, `f` toggles
+  auto-follow, `Ctrl-C` stops); mutating commands ask for confirmation, then
+  run in your terminal so their own prompts and pickers keep working; the TUI
+  returns after you press Enter at the prompt
+- `a` opens an inline arguments modal with `Tab` completion for the command's
+  spec subcommands, values, and options — read-only invocations (such as
+  `--dry-run`, `--check`, `color status`, `delta status`, or `--help`) stream
+  directly in the output pane
 - `e` runs the selected command in the terminal immediately
+- `t` cycles `OOOCONF_THEME` palettes live (`default`, `catppuccin`,
+  `gruvbox`, `nord`, `tokyonight`, `noctalia`)
 
-The dashboard uses Nerd Font icons, rounded panel frames, arrows and key
-hints when the terminal supports them (with `OOOCONF_ASCII=1` or a non-UTF
-terminal falling back to plain `+ - |` frames and text tokens), follows
-`OOOCONF_THEME`, and honors `NO_COLOR`. Without an interactive terminal it
-prints a hint and exits non-zero; `oooconf tui --list` prints plain
-tab-separated rows (group, full command path, description) for scripts.
+The dashboard uses Nerd Font icons, rounded panel frames, scrollbars, arrows,
+and context-sensitive key hints when the terminal supports them (with
+`OOOCONF_ASCII=1` or a non-UTF terminal falling back to plain `+ - |` frames
+and text tokens), follows `OOOCONF_THEME`, and honors `NO_COLOR`. Without an
+interactive terminal it prints a hint and exits non-zero; `oooconf tui --list`
+prints plain tab-separated rows (group, full command path, description) for
+scripts.
 
 ## Unattended runs
 

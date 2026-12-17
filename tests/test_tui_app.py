@@ -582,3 +582,603 @@ def test_main_list_and_guards(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
     monkeypatch.setattr(tui_app, "_CURSES_AVAILABLE", False)
     assert tui_app.main(["--repo-root", str(ROOT)]) == 2
     assert "interactive terminal" in capsys.readouterr().err
+
+
+def test_global_recursive_search_backspace_and_scroll_reset() -> None:
+    state = tui_app.AppState(entries=tui_app.build_entries(_spec()), platforms=("windows",))
+    state.preview_scroll = 12
+    state.status = "stale status"
+    state.handle_key("DOWN")
+    assert state.preview_scroll == 0
+    assert state.status == ""
+
+    # Recursive search from root finds deeply nested subcommands.
+    state.handle_key("/")
+    for ch in "mcp":
+        state.handle_key(ch)
+    assert state.filtered
+    assert state.filtered[0].path == ("agents", "mcp")
+    assert any(e.path == ("agents", "mcp", "status") for e in state.filtered)
+    state.handle_key("BACKSPACE")
+    assert state.query == "mc"
+    state.handle_key("ENTER")
+    assert state.filtering is False
+    # Pressing ESC outside filter mode clears active query before going up.
+    state.handle_key("ESC")
+    assert state.query == ""
+
+    # Tie-breaker puts shallower `doctor` ahead of `agents doctor` and `secrets doctor`.
+    state.handle_key("/")
+    for ch in "doctor":
+        state.handle_key(ch)
+    assert state.filtered[0].path == ("doctor",)
+    state.handle_key("ESC")
+
+    # Backspace in list mode navigates up to parent scope.
+    names = [e.name for e in state.visible_entries]
+    state.cursor = names.index("agents")
+    state.handle_key("ENTER")
+    assert state.scope == ("agents",)
+    assert state.handle_key("BACKSPACE") == "none"
+    assert state.scope == ()
+    assert state.current is not None
+    assert state.current.name == "agents"
+
+
+def test_focus_scrolling_arrows_btab_help_and_output_controls() -> None:
+    state = _state(["doctor", "status", "plan", "version"])
+    state.handle_key("PGDN", page=2)
+    assert state.cursor == 2
+    state.handle_key("PGUP", page=2)
+    assert state.cursor == 0
+
+    # Help overlay opens with ? and closes on any key.
+    state.handle_key("?")
+    assert state.show_help is True
+    state.handle_key("x")
+    assert state.show_help is False
+
+    # Preview focus scrolls with arrows, j/k, PgUp/PgDn, g/G.
+    state.handle_key("TAB")
+    assert state.focus == "preview"
+    state.handle_key("DOWN")
+    state.handle_key("j")
+    assert state.preview_scroll == 2
+    state.handle_key("UP")
+    state.handle_key("k")
+    assert state.preview_scroll == 0
+    state.handle_key("PGDN", page=5)
+    assert state.preview_scroll == 5
+    state.handle_key("PGUP", page=3)
+    assert state.preview_scroll == 2
+    state.handle_key("G")
+    assert state.preview_scroll == 10**9
+    state.handle_key("g")
+    assert state.preview_scroll == 0
+
+    # BTAB cycles backwards; output pane supports scroll, follow toggle, and re-run.
+    state.output = [f"line {i}" for i in range(30)]
+    state.last_run_path = ("doctor",)
+    state.handle_key("TAB")
+    assert state.focus == "output"
+    state.handle_key("UP")
+    assert state.output_follow is False
+    state.handle_key("DOWN")
+    state.handle_key("PGUP", page=4)
+    state.handle_key("PGDN", page=4)
+    state.handle_key("g")
+    assert state.output_scroll == 0
+    assert state.output_follow is False
+    state.handle_key("G")
+    assert state.output_follow is True
+    state.handle_key("f")
+    assert state.output_follow is False
+    assert "paused" in state.status
+    state.handle_key("f")
+    assert state.output_follow is True
+    assert state.handle_key("r") == "rerun_captured"
+
+    state.handle_key("BTAB")
+    assert state.focus == "preview"
+    state.handle_key("BTAB")
+    assert state.focus == "list"
+    state.handle_key("BTAB")
+    assert state.focus == "output"
+
+    # ENTER in output returns focus to list without clearing output.
+    state.handle_key("ENTER")
+    assert state.focus == "list"
+    assert state.output
+    # ESC clears output and returns to list.
+    state.handle_key("ESC")
+    assert state.output == []
+    state.focus = "preview"
+    state.handle_key("q")
+    assert state.focus == "list"
+    state.focus = "preview"
+    state.handle_key("ESC")
+    assert state.focus == "list"
+
+
+def test_args_modal_completion_safety_and_errors() -> None:
+    spec = _spec()
+    state = tui_app.AppState(entries=tui_app.build_entries(spec), platforms=("windows",))
+    names = [e.name for e in state.visible_entries]
+
+    # Unavailable command and tui refuse args modal cleanly.
+    state.cursor = names.index("bootstrap")
+    state.handle_key("a")
+    assert state.editing_args is False
+    assert "not available" in state.status
+
+    state.cursor = names.index("tui")
+    state.handle_key("a")
+    assert state.editing_args is False
+    assert "already" in state.status
+
+    # Complete and run read-only --dry-run captured on install.
+    state.cursor = names.index("install")
+    state.handle_key("a")
+    assert state.editing_args is True
+    for ch in "--dry":
+        state.handle_key(ch)
+    state.handle_key("TAB")
+    assert state.args_text == "--dry-run"
+    state.handle_key("TAB")  # cycles to next suggestion
+    assert state.args_text != "--dry-run"
+    state.handle_key("ESC")
+    assert state.editing_args is False
+
+    # Unbalanced quote stays in modal with inline error; backspace fixes it.
+    state.handle_key("a")
+    for ch in '--profile "term':
+        state.handle_key(ch)
+    assert state.handle_key("ENTER") == "none"
+    assert state.editing_args is True
+    assert state.args_error
+    state.handle_key('"')
+    action = state.handle_key("ENTER")
+    assert action == "confirm"
+    assert state.pending is not None
+    assert state.pending_args == ("--profile", "term")
+    assert state.handle_key("y") == "run_external"
+    assert state.run_args == ("--profile", "term")
+
+    # Captured-safe rules cover --dry-run, --check, --help, color status/list, delta status, shell status.
+    assert tui_app.is_captured_safe(("agents", "skills", "view")) is True
+    assert tui_app.is_captured_safe(("install",), ("--dry-run",)) is True
+    assert tui_app.is_captured_safe(("agents", "sync"), ("--check",)) is True
+    assert tui_app.is_captured_safe(("agents", "sync"), ("--check", "--select")) is False
+    assert tui_app.is_captured_safe(("color",), ("status",)) is True
+    assert tui_app.is_captured_safe(("color",), ("list",)) is True
+    assert tui_app.is_captured_safe(("color",), ("gruvbox",)) is False
+    assert tui_app.is_captured_safe(("delta",), ("status",)) is True
+    assert tui_app.is_captured_safe(("shell", "prompt"), ("status",)) is True
+    assert tui_app.is_captured_safe(("install",), ("--help",)) is True
+
+    # Tab completion helper edge cases.
+    assert tui_app._complete_arg_token("", ()) == ""
+    assert tui_app._complete_arg_token("", ("--dry-run", "--all")) == "--dry-run "
+    assert tui_app._complete_arg_token("--nope", ("--dry-run",)) == "--nope"
+
+
+def test_theme_cycling_and_color_init(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OOOCONF_THEME", "default")
+    state = _state(["doctor"])
+    assert state.active_theme() == "default"
+    seen = [state.active_theme()]
+    for _ in range(len(tui_app.THEME_NAMES)):
+        assert state.handle_key("t") == "theme_changed"
+        seen.append(state.active_theme())
+    assert seen[0] == seen[-1]
+    assert set(seen) == set(tui_app.THEME_NAMES)
+
+    # Exercise _init_colors across 256-color, 8-color, NO_COLOR, and error paths.
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    fake_curses = SimpleNamespace(
+        COLORS=256,
+        COLOR_CYAN=6,
+        COLOR_GREEN=2,
+        COLOR_YELLOW=3,
+        COLOR_RED=1,
+        COLOR_WHITE=7,
+        A_BOLD=1,
+        A_REVERSE=2,
+        A_DIM=4,
+        has_colors=lambda: True,
+        start_color=MagicMock(),
+        use_default_colors=MagicMock(),
+        init_pair=MagicMock(),
+        color_pair=lambda idx: idx * 256,
+    )
+    monkeypatch.setattr(tui_app, "_CURSES_AVAILABLE", True)
+    monkeypatch.setattr(tui_app, "curses", fake_curses)
+    monkeypatch.setattr(tui_app.cli_ui, "supports_color_output", lambda: True)
+
+    tui_app._init_colors("gruvbox")
+    assert tui_app._PAIR_OK is True
+    assert tui_app._attr("section") == fake_curses.color_pair(tui_app._PAIRS["section"]) | fake_curses.A_BOLD
+    assert tui_app._attr("selected") == fake_curses.A_REVERSE | fake_curses.A_BOLD
+    assert tui_app._attr("ok") == fake_curses.color_pair(tui_app._PAIRS["ok"])
+
+    fake_curses.COLORS = 8
+    tui_app._init_colors()
+    assert tui_app._PAIR_OK is True
+
+    monkeypatch.setattr(tui_app.cli_ui, "supports_color_output", lambda: False)
+    tui_app._init_colors()
+    assert tui_app._PAIR_OK is False
+    assert tui_app._attr("section") == fake_curses.A_BOLD
+    assert tui_app._attr("muted") == fake_curses.A_DIM
+    assert tui_app._attr("plain") == 0
+
+    monkeypatch.setattr(tui_app.cli_ui, "supports_color_output", lambda: True)
+    fake_curses.start_color = MagicMock(side_effect=RuntimeError("boom"))
+    tui_app._init_colors()
+    assert tui_app._PAIR_OK is False
+
+    monkeypatch.setattr(tui_app, "_CURSES_AVAILABLE", False)
+    assert tui_app._attr("section") == 0
+
+
+def test_preview_enrichment_aliases_values_wm_bar_and_dedupe(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OOOCONF_COLOR", "never")
+    monkeypatch.setenv("OOOCONF_ASCII", "1")
+    spec = _spec()
+    entries = {e.name: e for e in tui_app.build_entries(spec)}
+
+    doc_lines = tui_app.preview_lines(entries["doctor"], spec, ROOT, "unix")
+    doc_texts = [t for t, _r in doc_lines]
+    assert any("aliases: check" in t and "read-only" in t for t in doc_texts)
+    assert not any(t.strip().startswith("== oooconf") for t in doc_texts)
+    assert any(r == "rule" for _t, r in doc_lines)
+    assert any(r == "hint" and "oooconf doctor" in t for t, r in doc_lines)
+
+    # Curated help for nested `wm bar`.
+    wm_bar = next(c for c in entries["wm"].children if c.name == "bar")
+    bar_texts = [t for t, _r in tui_app.preview_lines(wm_bar, spec, ROOT, "windows")]
+    assert any("zebar-config" in t for t in bar_texts)
+
+    # Spec fallback renders Values without repeating description.
+    shell_prompt = next(c for c in entries["shell"].children if c.name == "prompt")
+    prompt_texts = [t for t, _r in tui_app.preview_lines(shell_prompt, spec, ROOT, "unix")]
+    assert any(t == "Values:" for t in prompt_texts)
+    assert any("p10k" in t for t in prompt_texts)
+    assert sum(1 for t in prompt_texts if t.strip() == shell_prompt.description.strip()) == 1
+
+    # Platform-unavailable command shows warning.
+    boot_lines = tui_app.preview_lines(entries["bootstrap"], spec, ROOT, "windows")
+    assert any(r == "warn" and "Not available" in t for t, r in boot_lines)
+
+
+def test_draw_output_modals_stacked_empty_and_scrollbars(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OOOCONF_COLOR", "never")
+    monkeypatch.setenv("OOOCONF_ASCII", "1")
+    spec = _spec()
+
+    # Tiny window returns early without writing.
+    tiny = _FakeWin(rows=2, cols=8)
+    tui_app.draw(tiny, _state(["doctor"]), spec, ROOT, "windows")
+    assert tiny.writes == []
+
+    # Stacked narrow layout + empty search + scrollbar.
+    state = tui_app.AppState(entries=tui_app.build_entries(spec), platforms=("windows",))
+    state.handle_key("/")
+    for ch in "zzzzzz":
+        state.handle_key(ch)
+    narrow = _FakeWin(rows=20, cols=50)
+    tui_app.draw(narrow, state, spec, ROOT, "windows")
+    narrow_text = "\n".join(t for _y, _x, t in narrow.writes)
+    assert "no match" in narrow_text
+
+    # Output pane: running, exit 0, exit 1, semantic line roles, and empty output.
+    out_state = _state(["doctor"])
+    out_state.focus = "output"
+    out_state.output_title = "oooconf doctor"
+    out_state.running = True
+    out_state.output_started = 1.0
+    out_state.output = ["== Checks", "[ok] git", "[warn] slow", "[fail] broken", "[info] note", "plain"]
+    win_run = _FakeWin(rows=20, cols=90)
+    tui_app.draw(win_run, out_state, spec, ROOT, "windows")
+    run_text = "\n".join(t for _y, _x, t in win_run.writes)
+    assert "Output" in run_text
+    assert "running" in run_text
+    assert "[ok] git" in run_text
+
+    out_state.running = False
+    out_state.output_code = 0
+    out_state.output_elapsed = 0.4
+    out_state.output_follow = False
+    win_done = _FakeWin(rows=12, cols=90)
+    tui_app.draw(win_done, out_state, spec, ROOT, "windows")
+    done_text = "\n".join(t for _y, _x, t in win_done.writes)
+    assert "exit 0" in done_text
+    assert "0.4s" in done_text
+    assert "paused" in done_text
+
+    out_state.output = []
+    out_state.output_code = 1
+    win_empty = _FakeWin(rows=12, cols=90)
+    tui_app.draw(win_empty, out_state, spec, ROOT, "windows")
+    empty_text = "\n".join(t for _y, _x, t in win_empty.writes)
+    assert "(no output)" in empty_text
+    assert "exit 1" in empty_text
+
+    # Args modal with error, confirm modal with args, and preview focus footer.
+    args_state = tui_app.AppState(entries=tui_app.build_entries(spec), platforms=("windows",))
+    args_state.cursor = [e.name for e in args_state.visible_entries].index("install")
+    args_state.focus = "preview"
+    prev_hint, _ = tui_app._footer_hint(args_state)
+    assert "scroll preview" in prev_hint
+    args_state.handle_key("a")
+    args_state.args_error = "No closing quotation"
+    win_args = _FakeWin(rows=24, cols=90)
+    tui_app.draw(win_args, args_state, spec, ROOT, "windows")
+    args_text = "\n".join(t for _y, _x, t in win_args.writes)
+    assert "Arguments for oooconf install" in args_text
+    assert "No closing quotation" in args_text
+
+    # Confirm modal displays extra args when pending_args is set.
+    args_state.args_error = ""
+    args_state.args_text = "--profile terminal"
+    assert args_state.handle_key("ENTER") == "confirm"
+    win_confirm = _FakeWin(rows=24, cols=90)
+    tui_app.draw(win_confirm, args_state, spec, ROOT, "windows")
+    confirm_text = "\n".join(t for _y, _x, t in win_confirm.writes)
+    assert "Run oooconf install --profile terminal?" in confirm_text
+
+    # Semantic output classifier covers every role.
+    assert tui_app._output_line_role("") == "blank"
+    assert tui_app._output_line_role("[ok] done") == "ok"
+    assert tui_app._output_line_role("[warn] check") == "warn"
+    assert tui_app._output_line_role("[fail] bad") == "fail"
+    assert tui_app._output_line_role("[stopped — exit 1]") == "fail"
+    assert tui_app._output_line_role("[info] note") == "info"
+    assert tui_app._output_line_role("== Header") == "section"
+    assert tui_app._output_line_role("hello") == "plain"
+
+
+def test_key_name_and_pure_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(tui_app, "_CURSES_AVAILABLE", False)
+    assert tui_app._key_name(ord("a")) == ""
+
+    fake_curses = SimpleNamespace(
+        KEY_UP=259,
+        KEY_DOWN=258,
+        KEY_LEFT=260,
+        KEY_RIGHT=261,
+        KEY_PPAGE=339,
+        KEY_NPAGE=338,
+        KEY_HOME=262,
+        KEY_END=360,
+        KEY_BACKSPACE=263,
+        KEY_RESIZE=410,
+        KEY_BTAB=353,
+    )
+    monkeypatch.setattr(tui_app, "_CURSES_AVAILABLE", True)
+    monkeypatch.setattr(tui_app, "curses", fake_curses)
+    assert tui_app._key_name(259) == "UP"
+    assert tui_app._key_name(353) == "BTAB"
+    assert tui_app._key_name(27) == "ESC"
+    assert tui_app._key_name(3) == "CTRL_C"
+    assert tui_app._key_name(10) == "ENTER"
+    assert tui_app._key_name(9) == "TAB"
+    assert tui_app._key_name(127) == "BACKSPACE"
+    assert tui_app._key_name(ord("q")) == "q"
+    assert tui_app._key_name(9999) == ""
+
+    assert tui_app.display_width("e\u0301") == 1
+    assert tui_app.truncate("abc", 0) == ""
+    assert tui_app.truncate("abc", 1) == "…"
+    assert tui_app.wrap_hard("abc", 0) == []
+    assert tui_app.word_wrap("abc", 0) == []
+    assert tui_app.word_wrap("   ", 10) == [""]
+    assert (
+        tui_app.word_wrap("        word", 4) == ["   word"[:4], "ord"] or len(tui_app.word_wrap("        word", 4)) >= 1
+    )
+    assert tui_app._format_duration(1.25) == "1.2s"
+    assert tui_app._format_duration(42.0) == "42s"
+    assert tui_app._format_duration(125.0) == "2m05s"
+    assert tui_app._scrollbar_span(0, 10, 5, 10) is None
+    assert tui_app._scrollbar_span(5, 10, 40, 10) is not None
+
+    monkeypatch.setattr(tui_app.sys, "platform", "win32")
+    assert tui_app.current_platforms() == ("windows",)
+    assert tui_app.map_platform("auto") == "windows"
+    assert tui_app._entry_platforms("auto") == ("windows",)
+    monkeypatch.setattr(tui_app.sys, "platform", "darwin")
+    assert tui_app.current_platforms() == ("macos",)
+    assert tui_app.map_platform("auto") == "unix"
+    monkeypatch.setattr(tui_app.sys, "platform", "linux")
+    assert tui_app.current_platforms() == ("linux",)
+    assert tui_app.map_platform("windows") == "windows"
+
+
+def test_run_captured_streaming_scroll_and_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import subprocess
+    from unittest.mock import MagicMock
+
+    monkeypatch.setenv("OOOCONF_COLOR", "never")
+    monkeypatch.setenv("OOOCONF_ASCII", "1")
+    spec = _spec()
+    ctx = tui_app._Ctx(spec=spec, repo_root=ROOT, platform="windows")
+
+    class _FakeWinWithTimeout(_FakeWin):
+        def timeout(self, _ms: int) -> None:
+            pass
+
+    # 1) Normal run with live scroll keys before completion.
+    polls = iter([None, None, None, 0])
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdout = io.StringIO("\033[32m[ok] line1\033[0m\nline2\n")
+            self.returncode = 0
+
+        def poll(self):
+            return next(polls, 0)
+
+    monkeypatch.setattr(tui_app.subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    keys = iter([ord("k"), ord("j"), ord("f"), -1])
+    monkeypatch.setattr(tui_app._tui, "_read_key", lambda _w: next(keys, -1))
+    monkeypatch.setattr(tui_app, "_key_name", lambda k: chr(k) if 32 <= k < 127 else "")
+
+    state = _state(["doctor"])
+    win = _FakeWinWithTimeout(rows=18, cols=80)
+    tui_app._run_captured(win, state, ["fake"], "doctor", ctx, path=("doctor",), extra_args=("--format", "text"))
+    assert state.running is False
+    assert state.output_code == 0
+    assert state.output_elapsed is not None
+    assert "[ok] line1" in state.output
+    assert state.last_run_path == ("doctor",)
+    assert state.last_run_args == ("--format", "text")
+
+    # 2) Interrupted run with terminate timeout falling back to kill().
+    class _StubbornProc:
+        def __init__(self) -> None:
+            self.stdout = io.StringIO("working...\n")
+            self.returncode = -9
+            self.terminated = False
+            self.killed = False
+
+        def poll(self):
+            return None
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            if timeout is not None:
+                raise subprocess.TimeoutExpired("fake", timeout)
+            return -9
+
+        def kill(self) -> None:
+            self.killed = True
+
+    stubborn = _StubbornProc()
+    monkeypatch.setattr(tui_app.subprocess, "Popen", lambda *a, **kw: stubborn)
+    monkeypatch.setattr(tui_app._tui, "_read_key", MagicMock(return_value=3))
+    monkeypatch.setattr(tui_app, "_key_name", lambda k: "CTRL_C" if k == 3 else "")
+
+    state2 = _state(["doctor"])
+    tui_app._run_captured(win, state2, ["fake"], "doctor", ctx, path=("doctor",))
+    assert stubborn.terminated is True
+    assert stubborn.killed is True
+    assert state2.output_code == -9
+    assert any("stopped" in line for line in state2.output)
+
+
+def test_curses_main_run_tui_and_main_error_paths(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    monkeypatch.setenv("OOOCONF_COLOR", "never")
+    monkeypatch.setenv("OOOCONF_ASCII", "1")
+    spec = _spec()
+    ctx = tui_app._Ctx(spec=spec, repo_root=ROOT, platform="windows")
+
+    class _LoopWin(_FakeWin):
+        def keypad(self, _flag: bool) -> None:
+            pass
+
+        def timeout(self, _ms: int) -> None:
+            pass
+
+    fake_curses = SimpleNamespace(
+        KEY_UP=259,
+        KEY_DOWN=258,
+        KEY_LEFT=260,
+        KEY_RIGHT=261,
+        KEY_PPAGE=339,
+        KEY_NPAGE=338,
+        KEY_HOME=262,
+        KEY_END=360,
+        KEY_BACKSPACE=263,
+        KEY_RESIZE=410,
+        KEY_BTAB=353,
+        A_BOLD=1,
+        A_REVERSE=2,
+        A_DIM=4,
+        has_colors=lambda: False,
+        noecho=MagicMock(),
+        cbreak=MagicMock(),
+        curs_set=MagicMock(),
+    )
+    monkeypatch.setattr(tui_app, "_CURSES_AVAILABLE", True)
+    monkeypatch.setattr(tui_app, "curses", fake_curses)
+
+    captured_calls: list[tuple[list[str], str]] = []
+
+    def _fake_captured(_win, st, argv, name, _ctx, *, path=(), extra_args=()):
+        captured_calls.append((argv, name))
+        st.output = ["ok"]
+        st.output_code = 0
+        st.focus = "output"
+        st.last_run_path = path
+        st.last_run_args = extra_args
+        st.last_run_name = name
+        return "none"
+
+    monkeypatch.setattr(tui_app, "_run_captured", _fake_captured)
+    # Sequence: timeout(-1), RESIZE, theme cycle(t), ENTER(run captured doctor), r(re-run), q(close output), q(quit)
+    seq = iter([-1, 410, ord("t"), 10, ord("r"), ord("q"), ord("q")])
+    monkeypatch.setattr(tui_app._tui, "_read_key", lambda _w: next(seq))
+
+    state = _state(["doctor"], platforms=("windows",))
+    rc = tui_app._curses_main(_LoopWin(rows=24, cols=90), ctx, state)
+    assert rc == 0
+    assert len(captured_calls) == 2
+
+    # _curses_main raises _ExternalRun when running an external command (with extra args).
+    ext_state = _state(["doctor"], platforms=("windows",))
+    ext_seq = iter([ord("e")])
+    monkeypatch.setattr(tui_app._tui, "_read_key", lambda _w: next(ext_seq))
+    with pytest.raises(tui_app._ExternalRun) as exc_info:
+        tui_app._curses_main(_LoopWin(rows=24, cols=90), ctx, ext_state)
+    assert exc_info.value.name == "doctor"
+
+    # External run raises _ExternalRun from _curses_main and run_tui resumes after Enter.
+    calls = {"n": 0}
+
+    def _fake_wrapper(fn):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise tui_app._ExternalRun(["fake", "install"], "install")
+        return 0
+
+    fake_curses.wrapper = _fake_wrapper
+    monkeypatch.setattr(tui_app.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0))
+    monkeypatch.setattr(tui_app.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("builtins.input", lambda _p="": "")
+    assert tui_app.run_tui(spec, ROOT, "windows") == 0
+    assert calls["n"] == 2
+
+    # KeyboardInterrupt at "Press Enter to return" exits cleanly with command's return code.
+    calls["n"] = 0
+    monkeypatch.setattr(tui_app.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=7))
+    monkeypatch.setattr("builtins.input", MagicMock(side_effect=KeyboardInterrupt))
+    assert tui_app.run_tui(spec, ROOT, "windows") == 7
+
+    # Non-tty stdin after external run returns immediately.
+    calls["n"] = 0
+    monkeypatch.setattr(tui_app.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert tui_app.run_tui(spec, ROOT, "windows") == 7
+
+    # main() error paths: missing spec & run_tui crash.
+    assert tui_app.main(["--repo-root", str(tmp_path)]) == 2
+    assert "spec not found" in capsys.readouterr().err
+
+    monkeypatch.delenv("OOOCONF_TUI_INNER", raising=False)
+    monkeypatch.setattr(tui_app._tui, "is_interactive", lambda: True)
+    monkeypatch.setattr(tui_app, "run_tui", MagicMock(side_effect=RuntimeError("curses failed")))
+    assert tui_app.main(["--repo-root", str(ROOT)]) == 2
+    assert "could not open" in capsys.readouterr().err

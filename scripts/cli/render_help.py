@@ -744,14 +744,16 @@ Examples:
 Usage: oooconf tui [--list]
 
 Open a full-screen terminal dashboard listing every oooconf command.
-Filter with /, preview help on the right, and run the selected command:
-read-only commands (doctor, status, plan, dry-run, version) stream their
-output into the pane; mutating or prompting commands ask first, then run
-in your terminal. Theme follows OOOCONF_THEME; OOOCONF_ASCII=1 drops icons.
-Without a tty this prints a hint and exits non-zero; --list prints plain
-tab-separated rows (group, command, description) for scripts.
-Keys: ↑↓/j/k move · / filter · Tab preview pane · Enter run · e terminal
-      ? help overlay · q quit · Ctrl-C stop a captured run
+Filter across commands and subcommands with /, preview help on the right,
+pass custom options/values with a (Tab completes from the CLI spec), and
+run the selected command: read-only commands (plus --dry-run/--check)
+stream colorized output into the pane; mutating or prompting commands ask
+first, then run in your terminal. Theme follows OOOCONF_THEME (press t to
+cycle live); OOOCONF_ASCII=1 drops icons. Without a tty this prints a hint
+and exits non-zero; --list prints plain tab-separated rows (group, command,
+description) for scripts.
+Keys: ↑↓/j/k move & scroll · / filter · a args · Enter open/run · e terminal
+      Tab/S-Tab pane · r re-run · f follow · t theme · ? help · q quit
 Examples:
   oooconf tui                        # interactive dashboard
   oooconf tui --list                 # plain command list for scripts""",
@@ -842,6 +844,8 @@ def _render_spec_fallback(command: str, cmd: Command) -> str:
     parts = [f"Usage: oooconf {command}"]
     if cmd.subcommands:
         parts[0] += f" <{'|'.join(cmd.subcommands)}>"
+    elif cmd.values:
+        parts[0] += f" <{'|'.join(cmd.values)}>"
     if cmd.options:
         parts[0] += " [options]"
     parts.extend(["", cmd.description])
@@ -849,6 +853,10 @@ def _render_spec_fallback(command: str, cmd: Command) -> str:
         parts.append("Subcommands:")
         for sub_name, sub_cmd in cmd.subcommands.items():
             parts.append(f"  {sub_name:<18} {sub_cmd.description}")
+    if cmd.values:
+        parts.append("Values:")
+        for val_name, val_desc in cmd.values.items():
+            parts.append(f"  {val_name:<18} {val_desc}")
     if cmd.options:
         parts.append("Options:")
         for opt, desc in cmd.options.items():
