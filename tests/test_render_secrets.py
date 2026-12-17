@@ -263,6 +263,19 @@ def test_list_status_add_remove_and_doctor_commands(
     os.utime(local_dir / "env.zsh", (stale_time, stale_time))
     assert render_secrets.status_command(argparse.Namespace(template=None), repo) == 1
 
+    # Syncing when content is unchanged still refreshes mtime so status is no longer stale.
+    monkeypatch.setattr(
+        render_secrets.bw_cli,
+        "fetch_items",
+        lambda ids: {"abc": {"id": "abc", "login": {"password": "supersecret123"}}},
+    )
+    sync_args = argparse.Namespace(backend="bw", template=None, force=False, dry_run=False)
+    assert render_secrets.sync_command(sync_args, repo) == 0
+    os.utime(local_dir / "env.zsh", (stale_time, stale_time))
+    assert render_secrets.status_command(argparse.Namespace(template=None), repo) == 1
+    assert render_secrets.sync_command(sync_args, repo) == 0
+    assert render_secrets.status_command(argparse.Namespace(template=None), repo) == 0
+
     # Doctor checks: plaintext in repo fails, clean state passes
     monkeypatch.setattr(render_secrets, "check_bw_status", list)
     assert render_secrets.doctor_command(argparse.Namespace(backend="bw", template=None), repo) == 0

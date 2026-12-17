@@ -510,6 +510,8 @@ def write_file(path: Path, content: str, force: bool) -> str:
             content += line + "\n"
         content += LOCAL_OVERRIDES_END + "\n"
         if existing == content and not force:
+            # Refresh mtime so `secrets status` knows the file was verified against the latest template.
+            os.utime(path, None)
             return "unchanged"
     else:
         content += LOCAL_OVERRIDES_START + "\n"
