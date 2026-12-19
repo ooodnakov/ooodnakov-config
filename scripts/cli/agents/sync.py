@@ -28,7 +28,14 @@ from .config import (
     write_json_atomic,
     write_text_atomic,
 )
-from .mcp import is_valid_mcp_definition, render_mcp_server_entry, render_opencode_mcp_entry
+from .mcp import (
+    is_valid_mcp_definition,
+    load_gateway_owned_servers,
+    mcp_applies_to_target,
+    render_mcp_server_entry,
+    render_opencode_mcp_entry,
+    run_mcp_gateways,
+)
 from .models import (
     AGENT_EXTRA_HEADING,
     MANAGED_BEGIN,
@@ -111,6 +118,8 @@ def render_markdown_block(common_text: str, common_data: dict[str, Any], extra_t
         "<!-- oooconf:mcp-servers:start -->",
     ]
     for name, config in sorted(mcp_servers.items()):
+        if config.get("enabled") is False:
+            continue
         desc = config.get("description", "No description")
         lines.append(f"- `{name}`: {desc}")
     lines.append("<!-- oooconf:mcp-servers:end -->")
@@ -142,6 +151,7 @@ def _sync_mcp_file_target(
     common_data: dict[str, Any],
     check_only: bool,
     materialize_secrets: bool,
+    gateway_owned: set[str] | None = None,
 ) -> Path | None:
     mcp_file: Path | None = None
     for mp in target.mcp_paths or ():
@@ -160,6 +170,10 @@ def _sync_mcp_file_target(
             mcp_data[mcp_key] = {}
         needs_update = False
         for name, config in mcp_servers.items():
+            if gateway_owned and name in gateway_owned:
+                continue
+            if not mcp_applies_to_target(config, target):
+                continue
             if name not in mcp_data[mcp_key]:
                 if not is_valid_mcp_definition(config):
                     continue
@@ -215,6 +229,7 @@ def _sync_toml_target(
     common_data: dict[str, Any],
     check_only: bool,
     materialize_secrets: bool,
+    gateway_owned: set[str] | None = None,
 ) -> Path | None:
     render_entry = resolve_collab("render_mcp_server_entry", render_mcp_server_entry)
     try:
@@ -223,6 +238,10 @@ def _sync_toml_target(
         needs_update = False
         mcp_servers = common_data.get("mcp_servers", {})
         for name, config in mcp_servers.items():
+            if gateway_owned and name in gateway_owned:
+                continue
+            if not mcp_applies_to_target(config, target):
+                continue
             table = f"mcp_servers.{toml_key(name)}"
             if toml_table_exists(updated, table) or not is_valid_mcp_definition(config):
                 continue
@@ -263,6 +282,7 @@ def _sync_json_target(
     common_data: dict[str, Any],
     check_only: bool,
     materialize_secrets: bool,
+    gateway_owned: set[str] | None = None,
 ) -> Path | None:
     render_entry = resolve_collab("render_mcp_server_entry", render_mcp_server_entry)
     render_opencode = resolve_collab("render_opencode_mcp_entry", render_opencode_mcp_entry)
@@ -275,6 +295,10 @@ def _sync_json_target(
             if "mcpServers" not in data:
                 data["mcpServers"] = {}
             for name, config in mcp_servers.items():
+                if gateway_owned and name in gateway_owned:
+                    continue
+                if not mcp_applies_to_target(config, target):
+                    continue
                 if name not in data["mcpServers"] and is_valid_mcp_definition(config):
                     data["mcpServers"][name] = render_entry(
                         target, name, config, repo_root, materialize_secrets=materialize_secrets
@@ -286,6 +310,10 @@ def _sync_json_target(
                 data["mcp"] = {}
                 needs_update = True
             for name, config in mcp_servers.items():
+                if gateway_owned and name in gateway_owned:
+                    continue
+                if not mcp_applies_to_target(config, target):
+                    continue
                 if name not in data["mcp"] and is_valid_mcp_definition(config):
                     data["mcp"][name] = render_opencode(
                         target, name, config, repo_root, materialize_secrets=materialize_secrets
@@ -309,9 +337,12 @@ def sync_global_configs(
     check_only: bool,
     materialize_secrets: bool = False,
     extras: dict[str, str] | None = None,
+    gateway_owned: set[str] | None = None,
 ) -> tuple[int, list[Path]]:
     """Sync managed instructions and MCP server definitions into global agent configs."""
     changed: list[Path] = []
+    if gateway_owned is None:
+        gateway_owned = load_gateway_owned_servers(common_data, repo_root)
 
     for target in targets:
         existing = existing_default_path(target.default_paths)
@@ -328,7 +359,9 @@ def sync_global_configs(
             continue
 
         if target.mcp_paths and not target.mcp_skip:
-            updated_path = _sync_mcp_file_target(repo_root, target, common_data, check_only, materialize_secrets)
+            updated_path = _sync_mcp_file_target(
+                repo_root, target, common_data, check_only, materialize_secrets, gateway_owned=gateway_owned
+            )
             if updated_path is not None:
                 changed.append(updated_path)
             continue
@@ -339,9 +372,13 @@ def sync_global_configs(
         if target.format == "markdown":
             updated_path = _sync_markdown_target(existing, target, managed_block, check_only, extras)
         elif target.format == "toml":
-            updated_path = _sync_toml_target(repo_root, existing, target, common_data, check_only, materialize_secrets)
+            updated_path = _sync_toml_target(
+                repo_root, existing, target, common_data, check_only, materialize_secrets, gateway_owned=gateway_owned
+            )
         elif target.format == "json":
-            updated_path = _sync_json_target(repo_root, existing, target, common_data, check_only, materialize_secrets)
+            updated_path = _sync_json_target(
+                repo_root, existing, target, common_data, check_only, materialize_secrets, gateway_owned=gateway_owned
+            )
         else:
             updated_path = None
 
@@ -447,6 +484,17 @@ def cmd_sync(
         print_spacer()
         print_status_line("ok", "All target files are up to date.")
 
+    gw_failed = 0
+    if merged_data.get("mcp_gateways") and not select and not agents:
+        print_spacer()
+        print_section("MCP Gateways")
+        gw_mode = "check" if check_only else "sync"
+        _gw_attempted, gw_failed = resolve_collab("run_mcp_gateways", run_mcp_gateways)(
+            merged_data, repo_root, mode=gw_mode, dry_run=dry_run
+        )
+
+    if gw_failed:
+        return 1
     return 1 if check_only and g_count > 0 else 0
 
 

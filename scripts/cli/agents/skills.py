@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from .config import (
+    expand_overlay_vars,
     load_common_data,
     parse_agent_clis,
     prompt_yes_no,
     read_json,
+    resolve_private_root,
     write_common_data,
 )
 from .models import (
@@ -31,7 +33,13 @@ LOCAL_SKILL_DIRS: dict[str, tuple[str, str]] = {
     "claude": ("claude", "~/.claude/skills"),
     "codex": ("codex", "~/.codex/skills"),
     "antigravity": ("agy", "~/.gemini/config/skills"),
+    "pi": ("pi", "~/.pi/agent/skills"),
+    "opencode": ("opencode", "~/.config/opencode/skills"),
+    "agents": ("", "~/.agents/skills"),
 }
+
+_DEFAULT_LOCAL_SKILL_AGENTS: tuple[str, ...] = ("omp", "claude", "codex", "antigravity")
+_IGNORED_SKILL_ENTRIES: frozenset[str] = frozenset({".system", "codex-primary-runtime"})
 
 # Mapping from agent CLI executable name to ``skills`` CLI ``-a`` target name.
 SKILLS_CLI_AGENT_MAP: dict[str, str] = {
@@ -82,23 +90,103 @@ def canonicalize_skill_source(source: str) -> str:
     return f"https://github.com/{src.rstrip('/')}"
 
 
+def _normalize_skill_agent(agent: str) -> str:
+    key = agent.strip().lower()
+    if key == "agy":
+        return "antigravity"
+    if key == "claude-code":
+        return "claude"
+    return key
+
+
+def resolve_skill_source(repo_root: Path, raw_source: str, private_root: Path | None = None) -> Path:
+    """Resolve a local skill source path (repo-relative, ``~``, absolute, or ``{PRIVATE_ROOT}``)."""
+    expanded = expand_overlay_vars(raw_source.strip(), repo_root, private_root=private_root)
+    candidate = Path(expanded)
+    return candidate if candidate.is_absolute() else (repo_root / candidate)
+
+
+def discover_hub_skill_specs(
+    repo_root: Path,
+    hubs: list[dict[str, Any]],
+    explicit_specs: list[dict[str, Any]],
+    private_root: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Expand configured ``skill_hubs`` directories into synthetic local skill specs."""
+    seen: set[str] = {
+        str(spec.get("name", ""))
+        for spec in explicit_specs
+        if isinstance(spec, dict)
+        and str(spec.get("installer", "")).lower() == "local"
+        and str(spec.get("name", "")).strip()
+    }
+    discovered: list[dict[str, Any]] = []
+    for hub in hubs:
+        if not isinstance(hub, dict) or hub.get("enabled") is False:
+            continue
+        raw_dir = str(hub.get("source_dir", "")).strip()
+        if not raw_dir:
+            continue
+        hub_dir = resolve_skill_source(repo_root, raw_dir, private_root=private_root)
+        if not hub_dir.is_dir():
+            continue
+        exclude = {str(name) for name in (hub.get("exclude") or [])} | set(_IGNORED_SKILL_ENTRIES)
+        for child in sorted(hub_dir.iterdir(), key=lambda p: p.name.lower()):
+            if child.name.startswith(".") or child.name in exclude or child.name in seen:
+                continue
+            if not child.is_dir() or not (child / "SKILL.md").is_file():
+                continue
+            spec: dict[str, Any] = {
+                "name": child.name,
+                "installer": "local",
+                "source": str(child),
+            }
+            if hub.get("agents"):
+                spec["agents"] = list(hub["agents"])
+            if hub.get("exclude_agents"):
+                spec["exclude_agents"] = list(hub["exclude_agents"])
+            discovered.append(spec)
+            seen.add(child.name)
+    return discovered
+
+
 def local_skill_links(
     repo_root: Path, spec: dict[str, Any], wanted: set[str] | None = None
 ) -> list[tuple[str, Path, Path]]:
     """Return ``(agent, source dir, target link)`` for a local skill spec, for installed agents."""
     skill_dirs = resolve_collab("LOCAL_SKILL_DIRS", LOCAL_SKILL_DIRS)
     shutil_mod = resolve_collab("shutil", shutil)
-    source = repo_root / str(spec.get("source", ""))
+    private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
+    source = resolve_skill_source(repo_root, str(spec.get("source", "")), private_root=private_root)
     name = str(spec.get("name", ""))
-    agents = [str(agent).lower() for agent in spec.get("agents") or list(skill_dirs)]
+    raw_agents = spec.get("agents")
+    if raw_agents:
+        agents = [_normalize_skill_agent(str(agent)) for agent in raw_agents]
+    else:
+        agents = [
+            agent for agent in skill_dirs if agent in _DEFAULT_LOCAL_SKILL_AGENTS or agent not in LOCAL_SKILL_DIRS
+        ]
+    excluded = {_normalize_skill_agent(str(agent)) for agent in (spec.get("exclude_agents") or ())}
+    wanted_norm = {_normalize_skill_agent(agent) for agent in wanted} if wanted else None
     links: list[tuple[str, Path, Path]] = []
     for agent in agents:
-        if wanted and agent not in wanted:
+        if agent in excluded:
+            continue
+        if wanted_norm and agent not in wanted_norm:
             continue
         entry = skill_dirs.get(agent)
-        if not entry or not shutil_mod.which(entry[0]):
+        if not entry:
             continue
-        links.append((agent, source, Path(entry[1]).expanduser() / name))
+        if entry[0] and not shutil_mod.which(entry[0]):
+            continue
+        target = Path(entry[1]).expanduser() / name
+        if source.exists() and target.parent.exists():
+            try:
+                if target.parent.resolve() == source.parent.resolve() and target.name == source.name:
+                    continue
+            except OSError:
+                pass
+        links.append((agent, source, target))
     return links
 
 
@@ -109,11 +197,12 @@ def sync_local_skills(
     dry_run: bool,
     wanted: set[str] | None = None,
 ) -> tuple[int, int, int]:
-    """Link repo-local skill folders into each agent's skills directory."""
+    """Link repo-local and hub skill folders into each agent's skills directory."""
+    private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
     attempted = skipped = failed = 0
     for spec in specs:
         name = str(spec.get("name", "unknown"))
-        source = repo_root / str(spec.get("source", ""))
+        source = resolve_skill_source(repo_root, str(spec.get("source", "")), private_root=private_root)
         if not source.is_dir():
             print_status_line("fail", f"Local skill source missing: {source}")
             failed += 1
@@ -126,6 +215,19 @@ def sync_local_skills(
         for agent, src, target in links:
             attempted += 1
             if target.is_symlink():
+                if not target.exists():
+                    if check_only or dry_run:
+                        print_status_line("ok", f"Plan: fix broken link {name} in {agent} ({target})")
+                        continue
+                    try:
+                        target.unlink()
+                        target.symlink_to(src, target_is_directory=True)
+                    except OSError as error:
+                        print_status_line("fail", f"{name}: cannot replace broken link {target}: {error}")
+                        failed += 1
+                        continue
+                    print_status_line("ok", f"{name}: fixed broken link in {agent} ({target})")
+                    continue
                 if target.resolve() == src.resolve():
                     print_status_line("ok", f"{name}: {agent} up to date ({target})")
                 else:
@@ -195,20 +297,29 @@ def cmd_skills_sync(
     agents: list[str] | None = None,
     dry_run: bool = False,
     select: bool = False,
+    local_only: bool = False,
 ) -> int:
-    """Synchronize configured ``skill_specs`` across agent ecosystems."""
+    """Synchronize configured ``skill_specs`` and ``skill_hubs`` across agent ecosystems."""
     common_data = resolve_collab("load_common_data", load_common_data)(repo_root, config, include_local=True)
     skill_specs = common_data.get("skill_specs", [])
-    if not skill_specs:
-        print_error_line("fail", "No skill_specs configured.")
+    skill_hubs = common_data.get("skill_hubs", [])
+    private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
+    hub_specs = discover_hub_skill_specs(repo_root, skill_hubs, skill_specs, private_root=private_root)
+    if not skill_specs and not hub_specs:
+        print_error_line("fail", "No skill_specs or skill_hubs configured.")
         return 0
 
-    local_specs = [s for s in skill_specs if str(s.get("installer", "")).lower() == "local"]
-    cli_specs = [s for s in skill_specs if str(s.get("installer", "")).lower() == "skills"]
-    unknown_specs = [s for s in skill_specs if s not in cli_specs and s not in local_specs]
+    local_specs = [s for s in skill_specs if str(s.get("installer", "")).lower() == "local"] + hub_specs
+    cli_specs = [] if local_only else [s for s in skill_specs if str(s.get("installer", "")).lower() == "skills"]
+    unknown_specs = [s for s in skill_specs if str(s.get("installer", "")).lower() not in {"local", "skills"}]
 
     skill_dirs = resolve_collab("LOCAL_SKILL_DIRS", LOCAL_SKILL_DIRS)
-    local_agent_keys = {str(agent).lower() for spec in local_specs for agent in (spec.get("agents") or skill_dirs)}
+    default_local_agents = [agent for agent in skill_dirs if agent != "agents"]
+    local_agent_keys = {
+        _normalize_skill_agent(str(agent))
+        for spec in local_specs
+        for agent in (spec.get("agents") or default_local_agents)
+    }
     cli_agent_canonical = (
         {("antigravity" if cmd == "agy" else cmd) for cmd in SKILLS_CLI_AGENT_MAP} if cli_specs else set()
     )
@@ -397,3 +508,131 @@ def cmd_skills_add(repo_root: Path, config: dict[str, Any], source: str, check_o
     if should_sync:
         return resolve_collab("cmd_skills_sync", cmd_skills_sync)(repo_root, config, check_only=False)
     return 0
+
+
+def audit_skills(
+    repo_root: Path,
+    common_data: dict[str, Any],
+    *,
+    agents: list[str] | None = None,
+    fix_broken: bool = False,
+) -> dict[str, list[str]]:
+    """Audit skill directories for broken symlinks, shadowing copies, wrong targets, missing, and unmanaged entries."""
+    skill_dirs = resolve_collab("LOCAL_SKILL_DIRS", LOCAL_SKILL_DIRS)
+    shutil_mod = resolve_collab("shutil", shutil)
+    private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
+
+    skill_specs = common_data.get("skill_specs", [])
+    skill_hubs = common_data.get("skill_hubs", [])
+    hub_specs = discover_hub_skill_specs(repo_root, skill_hubs, skill_specs, private_root=private_root)
+    local_specs = [s for s in skill_specs if str(s.get("installer", "")).lower() == "local"] + hub_specs
+
+    wanted = {_normalize_skill_agent(a) for a in agents} if agents else None
+    expected_by_agent: dict[str, dict[str, Path]] = {}
+    for spec in local_specs:
+        for agent, src, target in local_skill_links(repo_root, spec, wanted):
+            expected_by_agent.setdefault(agent, {})[target.name] = src
+
+    hub_dir_paths: set[Path] = set()
+    for hub in skill_hubs:
+        if isinstance(hub, dict) and hub.get("enabled") is not False and hub.get("source_dir"):
+            hub_path = resolve_skill_source(repo_root, str(hub["source_dir"]), private_root=private_root)
+            if hub_path.exists():
+                hub_dir_paths.add(hub_path.resolve())
+
+    findings: dict[str, list[str]] = {
+        "broken": [],
+        "fixed_broken": [],
+        "shadowing": [],
+        "wrong_target": [],
+        "missing": [],
+        "unmanaged": [],
+    }
+
+    agents_to_scan = list(wanted) if wanted else [a for a in _DEFAULT_LOCAL_SKILL_AGENTS if a in skill_dirs]
+    for agent in sorted(set(agents_to_scan) | set(expected_by_agent)):
+        entry = skill_dirs.get(agent)
+        if not entry:
+            continue
+        if entry[0] and not shutil_mod.which(entry[0]):
+            continue
+        agent_dir = Path(entry[1]).expanduser()
+        expected = expected_by_agent.get(agent, {})
+        if not agent_dir.is_dir():
+            for name, src in sorted(expected.items()):
+                findings["missing"].append(f"{agent}/{name} -> {src}")
+            continue
+
+        is_hub_dir = agent_dir.resolve() in hub_dir_paths
+        present_names: set[str] = set()
+        for child in sorted(agent_dir.iterdir(), key=lambda p: p.name.lower()):
+            if child.name.startswith(".") or child.name in _IGNORED_SKILL_ENTRIES:
+                continue
+            present_names.add(child.name)
+            if child.is_symlink() and not child.exists():
+                if fix_broken:
+                    try:
+                        child.unlink()
+                        findings["fixed_broken"].append(f"{agent}/{child.name} ({child})")
+                    except OSError:
+                        findings["broken"].append(f"{agent}/{child.name} ({child})")
+                else:
+                    findings["broken"].append(f"{agent}/{child.name} ({child})")
+                continue
+
+            if child.name in expected:
+                src = expected[child.name]
+                if not child.is_symlink():
+                    findings["shadowing"].append(f"{agent}/{child.name} (plain dir shadows {src})")
+                elif src.exists() and child.resolve() != src.resolve():
+                    findings["wrong_target"].append(f"{agent}/{child.name} -> {child.resolve()} (expected {src})")
+            elif not is_hub_dir:
+                findings["unmanaged"].append(f"{agent}/{child.name}")
+
+        for name, src in sorted(expected.items()):
+            if name not in present_names:
+                findings["missing"].append(f"{agent}/{name} -> {src}")
+
+    return findings
+
+
+def cmd_skills_audit(
+    repo_root: Path,
+    config: dict[str, Any],
+    *,
+    agents: list[str] | None = None,
+    fix_broken: bool = False,
+) -> int:
+    """Audit local agent skill directories for broken links, shadowing copies, and drift."""
+    common_data = resolve_collab("load_common_data", load_common_data)(repo_root, config, include_local=True)
+    findings = audit_skills(repo_root, common_data, agents=agents, fix_broken=fix_broken)
+
+    print_section("Agent Skills Audit")
+    if agents:
+        print_status_line("hint", f"Agents: {', '.join(agents)}")
+
+    for item in findings["fixed_broken"]:
+        print_status_line("ok", f"Removed broken symlink: {item}")
+    for item in findings["broken"]:
+        print_status_line("fail", f"Broken symlink: {item}")
+    for item in findings["shadowing"]:
+        print_status_line("warn", f"Shadowing copy: {item}")
+    for item in findings["wrong_target"]:
+        print_status_line("warn", f"Wrong symlink target: {item}")
+    for item in findings["missing"]:
+        print_status_line("missing", f"Missing managed link: {item}")
+    for item in findings["unmanaged"]:
+        print_status_line("info", f"Unmanaged skill: {item}")
+
+    problems = len(findings["broken"]) + len(findings["shadowing"]) + len(findings["wrong_target"])
+    if problems == 0 and not findings["missing"]:
+        print_status_line("ok", "All audited agent skill directories are clean and in sync.")
+    else:
+        print_spacer()
+        print_status_line(
+            "info",
+            f"Summary: broken={len(findings['broken'])}, shadowing={len(findings['shadowing'])}, "
+            f"wrong_target={len(findings['wrong_target'])}, missing={len(findings['missing'])}, "
+            f"unmanaged={len(findings['unmanaged'])}.",
+        )
+    return 1 if problems > 0 else 0

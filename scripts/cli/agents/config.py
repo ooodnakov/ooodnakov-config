@@ -23,6 +23,27 @@ from .models import (
     resolve_collab,
 )
 
+SCRIPTS_LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
+if str(SCRIPTS_LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_LIB_DIR))
+
+
+def resolve_private_root(repo_root: Path) -> Path | None:
+    """Resolve the optional private overlay repository root (e.g. ``../ooodnakov-config-private``)."""
+    try:
+        from private_overlay import resolve_private_overlay_root
+    except ImportError:  # pragma: no cover
+        return None
+    return resolve_private_overlay_root(repo_root)
+
+
+def expand_overlay_vars(text: str, repo_root: Path, private_root: Path | None = None) -> str:
+    """Expand ``~``, ``{REPO_ROOT}``, ``{repo_root}``, and ``{PRIVATE_ROOT}`` placeholders."""
+    rendered = text.replace("{REPO_ROOT}", str(repo_root)).replace("{repo_root}", str(repo_root))
+    if private_root is not None:
+        rendered = rendered.replace("{PRIVATE_ROOT}", str(private_root))
+    return str(Path(rendered).expanduser()) if rendered.startswith("~") else rendered
+
 
 def resolve_repo_root(repo_root: str | None) -> Path:
     """Resolve the repository root from CLI arg, env var, or package location."""
@@ -147,38 +168,113 @@ def ensure_parent(path: Path, check_only: bool) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
 
 
+def _merge_agent_overlay(common_data: dict[str, Any], overlay: dict[str, Any]) -> None:
+    """Merge an overlay ``data.json`` (private repo or machine-local) into ``common_data``."""
+    if "skills" in overlay and isinstance(overlay["skills"], list):
+        current_skills = common_data.setdefault("skills", [])
+        for skill in overlay["skills"]:
+            if skill not in current_skills:
+                current_skills.append(skill)
+
+    if "mcp_servers" in overlay and isinstance(overlay["mcp_servers"], dict):
+        target_mcps = common_data.setdefault("mcp_servers", {})
+        for name, overlay_cfg in overlay["mcp_servers"].items():
+            if overlay_cfg is None:
+                target_mcps.pop(name, None)
+            elif name in target_mcps and isinstance(target_mcps[name], dict) and isinstance(overlay_cfg, dict):
+                target_mcps[name] = {**target_mcps[name], **overlay_cfg}
+            elif isinstance(overlay_cfg, dict):
+                target_mcps[name] = dict(overlay_cfg)
+
+    if "extensions" in overlay and isinstance(overlay["extensions"], list):
+        current_exts = common_data.setdefault("extensions", [])
+        for ext in overlay["extensions"]:
+            if ext not in current_exts:
+                current_exts.append(ext)
+
+    if "skill_specs" in overlay and isinstance(overlay["skill_specs"], list):
+        specs = list(common_data.get("skill_specs") or [])
+        by_name = {str(item.get("name", "")): idx for idx, item in enumerate(specs) if isinstance(item, dict)}
+        for spec in overlay["skill_specs"]:
+            if not isinstance(spec, dict) or not spec.get("name"):
+                continue
+            name = str(spec["name"])
+            if spec.get("enabled") is False:
+                if name in by_name:
+                    specs[by_name[name]] = {}
+                continue
+            if name in by_name:
+                specs[by_name[name]] = dict(spec)
+            else:
+                by_name[name] = len(specs)
+                specs.append(dict(spec))
+        common_data["skill_specs"] = [item for item in specs if item]
+
+    if "skill_hubs" in overlay and isinstance(overlay["skill_hubs"], list):
+        hubs = list(common_data.get("skill_hubs") or [])
+        by_dir = {str(item.get("source_dir", "")): idx for idx, item in enumerate(hubs) if isinstance(item, dict)}
+        for hub in overlay["skill_hubs"]:
+            if not isinstance(hub, dict) or not hub.get("source_dir"):
+                continue
+            key = str(hub["source_dir"])
+            if hub.get("enabled") is False:
+                if key in by_dir:
+                    hubs[by_dir[key]] = {}
+                continue
+            if key in by_dir:
+                hubs[by_dir[key]] = dict(hub)
+            else:
+                by_dir[key] = len(hubs)
+                hubs.append(dict(hub))
+        common_data["skill_hubs"] = [item for item in hubs if item]
+
+    if "mcp_gateways" in overlay and isinstance(overlay["mcp_gateways"], list):
+        gateways = list(common_data.get("mcp_gateways") or [])
+        by_key = {
+            str(item.get("name") or item.get("dir") or ""): idx
+            for idx, item in enumerate(gateways)
+            if isinstance(item, dict)
+        }
+        for gw in overlay["mcp_gateways"]:
+            if not isinstance(gw, dict):
+                continue
+            key = str(gw.get("name") or gw.get("dir") or "")
+            if not key:
+                continue
+            if gw.get("enabled") is False:
+                if key in by_key:
+                    gateways[by_key[key]] = {}
+                continue
+            if key in by_key:
+                gateways[by_key[key]] = dict(gw)
+            else:
+                by_key[key] = len(gateways)
+                gateways.append(dict(gw))
+        common_data["mcp_gateways"] = [item for item in gateways if item]
+
+
 def load_common_data(repo_root: Path, config: dict[str, Any], include_local: bool = True) -> dict[str, Any]:
-    """Load shared agent data and optionally merge machine-local overrides."""
+    """Load shared agent data and optionally merge private overlay and machine-local overrides."""
     common_data = read_json(repo_root, config["common_data_file"])
 
     if not include_local:
         return common_data
 
-    local_data_path = Path("~/.config/ooodnakov/local/agents/data.json").expanduser()
-    if local_data_path.exists():
+    overlay_paths: list[tuple[str, Path]] = []
+    private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
+    if private_root is not None:
+        overlay_paths.append(("private overlay", private_root / "agents" / "data.json"))
+    overlay_paths.append(("local agent", Path("~/.config/ooodnakov/local/agents/data.json").expanduser()))
+
+    for label, overlay_path in overlay_paths:
+        if not overlay_path.exists():
+            continue
         try:
-            local_data = json.loads(local_data_path.read_text(encoding="utf-8"))
-            if "skills" in local_data:
-                current_skills = common_data.get("skills", [])
-                for skill in local_data["skills"]:
-                    if skill not in current_skills:
-                        current_skills.append(skill)
-                common_data["skills"] = current_skills
-            if "mcp_servers" in local_data:
-                local_mcps = local_data["mcp_servers"]
-                for name, local_cfg in local_mcps.items():
-                    if name in common_data.get("mcp_servers", {}):
-                        common_data["mcp_servers"][name].update(local_cfg)
-                    else:
-                        common_data.setdefault("mcp_servers", {})[name] = local_cfg
-            if "extensions" in local_data:
-                current_exts = common_data.get("extensions", [])
-                for ext in local_data["extensions"]:
-                    if ext not in current_exts:
-                        current_exts.append(ext)
-                common_data["extensions"] = current_exts
+            overlay_data = loads_json_lenient(overlay_path.read_text(encoding="utf-8"))
+            if isinstance(overlay_data, dict):
+                _merge_agent_overlay(common_data, overlay_data)
         except Exception as exc:
-            print_error_line("warn", f"failed to load local agent data: {exc}")
+            print_error_line("warn", f"failed to load {label} data ({overlay_path}): {exc}")
 
     return common_data
 

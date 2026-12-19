@@ -27,7 +27,7 @@ from .models import (
     print_status_line,
     resolve_collab,
 )
-from .skills import cmd_skills_add, cmd_skills_sync, cmd_skills_view, windows_launcher
+from .skills import cmd_skills_add, cmd_skills_audit, cmd_skills_sync, cmd_skills_view, windows_launcher
 from .sync import cmd_provider_sync, cmd_rtk_init, cmd_sync
 
 
@@ -262,6 +262,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Pick agents interactively instead of syncing every configured skill spec.",
     )
+    skills_sync_parser.add_argument(
+        "--local-only",
+        action="store_true",
+        help="Only sync local skill_specs and skill_hubs symlinks (skip pnpm dlx skills CLI).",
+    )
     skills_view_parser = skills_subparsers.add_parser(
         "view",
         parents=[common_parent],
@@ -277,6 +282,21 @@ def build_parser() -> argparse.ArgumentParser:
     skills_add_parser.add_argument("--sync-now", action="store_true", help="Run agents skills sync after adding.")
     skills_add_parser.add_argument("--check", action="store_true", help="Validate and print changes without writing.")
     skills_add_parser.add_argument("--dry-run", action="store_true", help="Validate and preview without writing.")
+    skills_audit_parser = skills_subparsers.add_parser(
+        "audit", parents=[common_parent], help="Audit local agent skill directories for broken links and drift."
+    )
+    skills_audit_parser.add_argument(
+        "--agents",
+        metavar="AGENT",
+        nargs="+",
+        default=None,
+        help="Restrict audit to these agents (e.g. antigravity codex omp).",
+    )
+    skills_audit_parser.add_argument(
+        "--fix",
+        action="store_true",
+        help="Remove broken symlinks found during the audit.",
+    )
 
     status_parser = subparsers.add_parser("status", parents=[common_parent], help="Show status of managed MCP servers.")
     status_parser.add_argument("--dry-run", action="store_true", help="Show MCP server status (read-only).")
@@ -851,6 +871,7 @@ def main(argv: list[str] | None = None) -> int:
                 agents=args.agents,
                 select=args.select,
                 dry_run=args.dry_run,
+                local_only=args.local_only,
             )
         if args.subcommand == "view":
             return cmd_skills_view(json_output=args.json, check_only=args.check or args.dry_run)
@@ -861,6 +882,13 @@ def main(argv: list[str] | None = None) -> int:
                 source=args.source,
                 check_only=args.check or args.dry_run,
                 sync_now=args.sync_now,
+            )
+        if args.subcommand == "audit":
+            return cmd_skills_audit(
+                root,
+                cfg,
+                agents=args.agents,
+                fix_broken=args.fix,
             )
     if args.command == "status":
         return cmd_mcp_status(root, cfg)

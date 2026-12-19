@@ -13,6 +13,7 @@ from .config import (
     parse_agent_clis,
     parse_agent_targets,
 )
+from .mcp import mcp_applies_to_target, run_mcp_gateways
 from .models import (
     AGENT_EXTRA_HEADING,
     AgentConfigTarget,
@@ -23,6 +24,7 @@ from .models import (
     print_status_line,
     resolve_collab,
 )
+from .skills import audit_skills
 
 tomllib: Any
 try:
@@ -56,14 +58,24 @@ def extract_search_space(path: Path, fmt: str) -> str:
     return raw
 
 
-def check_common_entries(content: str, common_data: dict[str, Any], fmt: str) -> tuple[list[str], list[str]]:
+def check_common_entries(
+    content: str,
+    common_data: dict[str, Any],
+    fmt: str,
+    target: AgentConfigTarget | None = None,
+) -> tuple[list[str], list[str]]:
     """Return ``(missing_mcp, missing_skills)`` for a config file's content."""
     lowered = content.lower()
     missing_mcp: list[str] = []
     missing_skills: list[str] = []
 
     mcp_servers = common_data.get("mcp_servers", {})
-    for name in mcp_servers:
+    for name, cfg in mcp_servers.items():
+        if isinstance(cfg, dict):
+            if cfg.get("enabled") is False:
+                continue
+            if target is not None and fmt != "markdown" and not mcp_applies_to_target(cfg, target):
+                continue
         if name.lower() not in lowered:
             missing_mcp.append(name)
 
@@ -163,7 +175,7 @@ def inspect_agent_configs(
             missing_mcp: list[str] = []
             missing_skills: list[str] = []
         else:
-            missing_mcp, missing_skills = check_common_entries(search_space, common_data, target.format)
+            missing_mcp, missing_skills = check_common_entries(search_space, common_data, target.format, target=target)
 
         # If mcp_skip is True, MCP is CLI-managed — skip MCP checks
         mcp_file_path: Path | None = None
@@ -198,11 +210,18 @@ def inspect_agent_configs(
                     has_failures = True
                     continue
                 mcp_only_missing, _ = check_common_entries(
-                    mcp_search_space, {"mcp_servers": common_data.get("mcp_servers", {}), "skills": []}, "json"
+                    mcp_search_space,
+                    {"mcp_servers": common_data.get("mcp_servers", {}), "skills": []},
+                    "json",
+                    target=target,
                 )
                 missing_mcp = mcp_only_missing
             else:
-                missing_mcp = list(common_data.get("mcp_servers", {}).keys())
+                missing_mcp = [
+                    name
+                    for name, cfg in common_data.get("mcp_servers", {}).items()
+                    if not isinstance(cfg, dict) or mcp_applies_to_target(cfg, target)
+                ]
 
         parsed_obj: dict[str, Any] | None = None
         if target.format == "json":
@@ -351,6 +370,33 @@ def cmd_doctor(repo_root: Path, config: dict[str, Any], strict_paths: bool, dry_
         print_status_line("ok", f"{row['name']} ({row['command']})")
     for row in missing_clis:
         print_status_line("missing", f"{row['name']} ({row['command']})")
+
+    if merged_data.get("mcp_gateways"):
+        print_spacer()
+        print_section("MCP Gateways")
+        _gw_attempted, gw_failed = resolve_collab("run_mcp_gateways", run_mcp_gateways)(
+            merged_data, repo_root, mode="check", dry_run=dry_run
+        )
+        if gw_failed:
+            failed = True
+
+    if merged_data.get("skill_hubs") or any(
+        isinstance(s, dict) and str(s.get("installer", "")).lower() == "local"
+        for s in (merged_data.get("skill_specs") or [])
+    ):
+        skill_findings = audit_skills(repo_root, merged_data)
+        skill_issues = skill_findings["broken"] + skill_findings["shadowing"] + skill_findings["wrong_target"]
+        if skill_issues:
+            print_spacer()
+            print_section("Agent Skills Hygiene")
+            for item in skill_findings["broken"]:
+                print_status_line("fail", f"Broken skill symlink: {item}")
+            for item in skill_findings["shadowing"]:
+                print_status_line("warn", f"Shadowing skill copy: {item}")
+            for item in skill_findings["wrong_target"]:
+                print_status_line("warn", f"Wrong skill symlink target: {item}")
+            if skill_findings["broken"]:
+                failed = True
 
     print_spacer()
     strict_note = "strict config paths enabled" if strict_paths else "missing config paths are warnings"

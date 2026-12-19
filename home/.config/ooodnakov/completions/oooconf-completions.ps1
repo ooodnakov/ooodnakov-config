@@ -195,7 +195,7 @@ function Get-OooconfCompletions {
             }
         }
         'agents:skills:sync' = @{
-            Options = @('--check', '--dry-run', '--agents', '--select')
+            Options = @('--check', '--dry-run', '--agents', '--select', '--local-only')
             OptionsWithArgs = @('--agents')
             Values = @()
             Subcommands = @()

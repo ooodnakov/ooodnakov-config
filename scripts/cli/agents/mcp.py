@@ -10,9 +10,12 @@ from typing import Any
 
 from .config import (
     common_data_path,
+    expand_overlay_vars,
     load_common_data,
+    loads_json_lenient,
     prompt_yes_no,
     read_json,
+    resolve_private_root,
     write_common_data,
 )
 from .models import (
@@ -29,6 +32,7 @@ from .models import (
     print_status_line,
     resolve_collab,
 )
+from .skills import windows_launcher
 
 
 def normalize_mcp_command(config: dict[str, Any]) -> dict[str, Any]:
@@ -164,9 +168,157 @@ def resolve_mcp_path(repo_root: Path, name: str) -> Path:
 
 
 def expand_mcp_vars(text: str, mcp_dir: Path, repo_root: Path) -> str:
-    """Expand ``~``, ``{mcp_dir}``, and ``{repo_root}`` placeholders."""
-    expanded = str(Path(text).expanduser()) if text.startswith("~") else text
-    return expanded.replace("{mcp_dir}", str(mcp_dir)).replace("{repo_root}", str(repo_root))
+    """Expand ``~``, ``{mcp_dir}``, ``{repo_root}``, and ``{PRIVATE_ROOT}`` placeholders."""
+    private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
+    rendered = text.replace("{mcp_dir}", str(mcp_dir))
+    return expand_overlay_vars(rendered, repo_root, private_root=private_root)
+
+
+def _normalize_agent_key(name: str) -> str:
+    key = name.strip().lower().replace("_", "-")
+    if key == "agy":
+        return "antigravity"
+    if key == "claude-code":
+        return "claude"
+    if key in {"openai-codex-cli", "openai-codex"}:
+        return "codex"
+    if key in {"oh-my-pi"}:
+        return "omp"
+    if key in {"pi-agent"}:
+        return "pi"
+    return key
+
+
+def target_agent_keys(target: AgentConfigTarget) -> set[str]:
+    """Return canonical agent keys matching ``target``."""
+    keys = {_normalize_agent_key(alias) for alias in target.agents if alias}
+    if not keys:
+        keys.add(_normalize_agent_key(target.name))
+    keys.add(_normalize_agent_key(target.name.replace(" ", "-")))
+    return keys
+
+
+def mcp_applies_to_target(config: dict[str, Any], target: AgentConfigTarget) -> bool:
+    """Return True if an MCP server definition should be synced to ``target``."""
+    if config.get("enabled") is False:
+        return False
+    t_keys = target_agent_keys(target)
+    include = config.get("agents")
+    if isinstance(include, list) and include:
+        include_keys = {_normalize_agent_key(str(a)) for a in include if str(a).strip()}
+        if not (t_keys & include_keys):
+            return False
+    exclude = config.get("exclude_agents")
+    if isinstance(exclude, list) and exclude:
+        exclude_keys = {_normalize_agent_key(str(a)) for a in exclude if str(a).strip()}
+        if t_keys & exclude_keys:
+            return False
+    return True
+
+
+def load_gateway_owned_servers(common_data: dict[str, Any], repo_root: Path) -> set[str]:
+    """Return enabled MCP server names owned by configured local MCP gateways."""
+    gateways = common_data.get("mcp_gateways") or []
+    if not isinstance(gateways, list) or not gateways:
+        return set()
+    private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
+    owned: set[str] = set()
+    for gw in gateways:
+        if not isinstance(gw, dict) or gw.get("enabled") is False:
+            continue
+        raw_servers = gw.get("servers_file")
+        if raw_servers:
+            servers_path = Path(expand_overlay_vars(str(raw_servers), repo_root, private_root=private_root))
+        elif gw.get("dir"):
+            servers_path = (
+                Path(expand_overlay_vars(str(gw["dir"]), repo_root, private_root=private_root)) / "servers.json"
+            )
+        else:
+            continue
+        if not servers_path.is_file():
+            continue
+        try:
+            payload = loads_json_lenient(servers_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print_error_line("warn", f"failed to read gateway servers file {servers_path}: {exc}")
+            continue
+        servers = payload.get("servers") if isinstance(payload, dict) else None
+        if not isinstance(servers, list):
+            continue
+        for entry in servers:
+            if isinstance(entry, dict) and entry.get("enabled", True) is not False and entry.get("name"):
+                owned.add(str(entry["name"]))
+    return owned
+
+
+def run_mcp_gateways(
+    common_data: dict[str, Any],
+    repo_root: Path,
+    *,
+    mode: str = "sync",
+    dry_run: bool = False,
+) -> tuple[int, int]:
+    """Run sync/check/doctor commands for configured local MCP gateways.
+
+    Returns ``(attempted, failed)``.
+    """
+    gateways = common_data.get("mcp_gateways") or []
+    if not isinstance(gateways, list) or not gateways:
+        return 0, 0
+    private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
+    subprocess_mod = resolve_collab("subprocess", subprocess)
+
+    default_cmds = {
+        "sync": ["bun", "run", "sync"],
+        "check": ["bun", "run", "sync:check"],
+        "doctor": ["bun", "run", "doctor"],
+    }
+    cmd_key = {
+        "sync": "sync_command",
+        "check": "check_command",
+        "doctor": "doctor_command",
+    }.get(mode, "sync_command")
+
+    attempted = 0
+    failed = 0
+    for gw in gateways:
+        if not isinstance(gw, dict) or gw.get("enabled") is False:
+            continue
+        name = str(gw.get("name") or gw.get("dir") or "gateway")
+        raw_dir = str(gw.get("dir") or "").strip()
+        if not raw_dir:
+            continue
+        gw_dir = Path(expand_overlay_vars(raw_dir, repo_root, private_root=private_root))
+        if not gw_dir.is_dir():
+            print_status_line("missing", f"Gateway '{name}' directory not found: {print_path(gw_dir)}; skipping.")
+            continue
+
+        raw_cmd = gw.get(cmd_key) or default_cmds.get(mode, ["bun", "run", "sync"])
+        cmd = [str(part) for part in raw_cmd] if isinstance(raw_cmd, list) else shlex.split(str(raw_cmd))
+        if not cmd:
+            continue
+
+        attempted += 1
+        cmd_display = shlex.join(cmd)
+        if dry_run:
+            print_status_line("ok", f"Plan: gateway '{name}' ({mode}) in {print_path(gw_dir)}")
+            print_status_line("hint", f"  command: {cmd_display}")
+            continue
+
+        exec_cmd = [windows_launcher(cmd[0]), *cmd[1:]]
+        print_status_line("info", f"Running gateway '{name}' ({mode}): {cmd_display}")
+        try:
+            result = subprocess_mod.run(exec_cmd, cwd=str(gw_dir), check=False)
+        except OSError as exc:
+            print_status_line("fail", f"Gateway '{name}' failed to execute '{cmd[0]}': {exc}")
+            failed += 1
+            continue
+        if result.returncode == 0:
+            print_status_line("ok", f"Gateway '{name}' ({mode}) passed.")
+        else:
+            print_status_line("fail", f"Gateway '{name}' ({mode}) exited with code {result.returncode}.")
+            failed += 1
+    return attempted, failed
 
 
 def resolve_env_reference(var_name: str) -> str | None:
@@ -279,6 +431,8 @@ def render_remote_mcp_entry(
 
     if headers:
         entry["headers"] = headers
+    if isinstance(config.get("oauth"), dict) and target.name == "Oh My Pi":
+        entry["oauth"] = dict(config["oauth"])
     return entry
 
 
@@ -436,9 +590,12 @@ def cmd_mcp_sync(
     common_data = resolve_collab("load_common_data", load_common_data)(repo_root, config, include_local=True)
     mcp_servers = common_data.get("mcp_servers", {})
     managed_mcps = {name: cfg for name, cfg in mcp_servers.items() if "source" in cfg}
+    gateways = [
+        gw for gw in (common_data.get("mcp_gateways") or []) if isinstance(gw, dict) and gw.get("enabled") is not False
+    ]
 
-    if not managed_mcps:
-        print_status_line("info", "No managed MCP servers (with 'source') configured.")
+    if not managed_mcps and not gateways:
+        print_status_line("info", "No managed MCP servers (with 'source') or gateways configured.")
         return 0
 
     if select and servers is not None:
@@ -547,9 +704,20 @@ def cmd_mcp_sync(
             print_status_line("ok", f"Synced {name} (no install needed)")
             synced += 1
 
+    gw_attempted = 0
+    gw_failed = 0
+    if gateways and not servers and not select:
+        gw_mode = "check" if check_only else "sync"
+        gw_attempted, gw_failed = resolve_collab("run_mcp_gateways", run_mcp_gateways)(
+            common_data, repo_root, mode=gw_mode, dry_run=dry_run
+        )
+
     print_spacer()
-    print_status_line("info", f"Summary: synced {synced}/{attempted} managed MCPs; failed {failed}.")
-    return 1 if failed else 0
+    print_status_line(
+        "info",
+        f"Summary: synced {synced}/{attempted} managed MCPs; gateways {gw_attempted - gw_failed}/{gw_attempted}; failed {failed + gw_failed}.",
+    )
+    return 1 if (failed or gw_failed) else 0
 
 
 def cmd_mcp_status(repo_root: Path, config: dict[str, Any]) -> int:
@@ -561,17 +729,43 @@ def cmd_mcp_status(repo_root: Path, config: dict[str, Any]) -> int:
     print_section("MCP Status")
 
     for name, cfg in sorted(mcp_servers.items()):
+        if cfg.get("enabled") is False:
+            print_status_line("info", f"{name} (disabled)")
+            continue
+        agents_note = ""
+        if cfg.get("agents"):
+            agents_note = f" [{', '.join(str(a) for a in cfg['agents'])}]"
+        elif cfg.get("exclude_agents"):
+            agents_note = f" [except {', '.join(str(a) for a in cfg['exclude_agents'])}]"
         source = cfg.get("source")
         if source:
             mcp_dir = resolve_path_fn(repo_root, name)
             if mcp_dir.exists():
-                print_status_line("ok", f"{name} (managed): {mcp_dir}")
+                print_status_line("ok", f"{name} (managed){agents_note}: {mcp_dir}")
             else:
-                print_status_line("missing", f"{name} (managed): {mcp_dir} NOT CLONED")
+                print_status_line("missing", f"{name} (managed){agents_note}: {mcp_dir} NOT CLONED")
         else:
             if is_remote_mcp(cfg):
-                print_status_line("ok", f"{name} (static): {cfg.get('type', 'http')} {cfg.get('url')}")
+                print_status_line("ok", f"{name} (static){agents_note}: {cfg.get('type', 'http')} {cfg.get('url')}")
             else:
-                print_status_line("ok", f"{name} (static): {cfg.get('command')} {shlex.join(cfg.get('args') or [])}")
+                print_status_line(
+                    "ok", f"{name} (static){agents_note}: {cfg.get('command')} {shlex.join(cfg.get('args') or [])}"
+                )
+
+    gateways = common_data.get("mcp_gateways") or []
+    if gateways:
+        private_root = resolve_collab("resolve_private_root", resolve_private_root)(repo_root)
+        owned = load_gateway_owned_servers(common_data, repo_root)
+        print_spacer()
+        print_section("MCP Gateways")
+        for gw in gateways:
+            if not isinstance(gw, dict) or gw.get("enabled") is False:
+                continue
+            gw_name = str(gw.get("name") or gw.get("dir") or "gateway")
+            gw_dir = Path(expand_overlay_vars(str(gw.get("dir") or ""), repo_root, private_root=private_root))
+            if gw_dir.is_dir():
+                print_status_line("ok", f"{gw_name}: {print_path(gw_dir)} ({len(owned)} enabled servers)")
+            else:
+                print_status_line("missing", f"{gw_name}: {print_path(gw_dir)} NOT FOUND")
 
     return 0

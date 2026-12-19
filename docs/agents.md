@@ -17,6 +17,9 @@ oooconf agents rtk init
 oooconf agents provider sync minimax
 oooconf agents provider sync minimax --agents codex
 oooconf agents skills sync
+oooconf agents skills sync --local-only --agents antigravity codex omp
+oooconf agents skills audit
+oooconf agents skills audit --fix
 oooconf agents skills view
 oooconf agents install --check
 oooconf agents install
@@ -35,8 +38,16 @@ The shared AGENTS policy snippets are configured in:
 - `home/.config/ooodnakov/agents/config.json`
 - `home/.config/ooodnakov/agents/common-text.md`
 - `home/.config/ooodnakov/agents/common-data.json` (structured MCP + skills data)
+- `<PRIVATE_ROOT>/agents/data.json` (optional private overlay auto-discovered via `scripts/lib/private_overlay.py`, supporting private `mcp_servers`, `skill_specs`, `skill_hubs`, and `mcp_gateways`)
+- `~/.config/ooodnakov/local/agents/data.json` (machine-local overrides merged on top of the private overlay)
 - `home/.config/ooodnakov/agents/extras/<agent>.md` (per-agent inserts, referenced by `extra_text_file`)
 - `docs/agents-config-research.md` (cross-agent config model comparison and rationale)
+
+### Overlay features (`mcp_servers`, `skill_hubs`, `mcp_gateways`)
+
+- **Per-agent MCP filtering:** any `mcp_servers.<name>` entry may set `agents` (allowlist), `exclude_agents` (denylist), or `enabled: false` (or `null` in an overlay) to scope where `oooconf agents sync` and `oooconf agents doctor` apply it.
+- **Local MCP gateways:** `mcp_gateways` entries (e.g., `~/mcp/gateway` with `servers_file`, `sync_command`, `check_command`, `doctor_command`) let a local HTTP gateway own its declared servers without colliding with portable fallbacks in `common-data.json`. `oooconf agents sync`, `oooconf agents mcp sync`, and `oooconf agents doctor` delegate sync/check runs to configured gateways when their directory exists locally.
+- **Skill hubs & audit:** `skill_hubs` entries (`source_dir`, `agents`, `exclude`, `exclude_agents`) automatically project every `<dir>/SKILL.md` folder from a shared hub (such as `{PRIVATE_ROOT}/agents/skills` or `~/.agents/skills`) into target agents as symlinks, with explicit local `skill_specs` taking precedence. Use `oooconf agents skills sync --local-only` for fast offline symlink sync, and `oooconf agents skills audit [--fix]` to detect broken symlinks, shadowing copies, and drift.
 
 An `agent_configs` entry may set `extra_text_file`, a repo-relative Markdown file whose contents are appended inside that target's managed block under `## Agent-specific instructions`. Extras stay inside the `oooconf:agents-common` markers, so they are replaced on every sync and never accumulate; targets without the key render the shared block unchanged. Markdown targets may also set `extra_only: true`, `create_if_dir_exists`, and `frontmatter` to emit a standalone modular rule containing only `## Agent-specific instructions` (preventing duplication when an agent cumulatively reads another managed shared file). Currently two targets carry extras:
 
