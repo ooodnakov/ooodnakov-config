@@ -1075,6 +1075,7 @@ _oooconf_agents_skills() {
     'sync:synchronize configured skill specs across agents'
     'view:list global shared skills catalog via pnpm dlx'
     'add:add one shared skill source and optionally sync'
+    'audit:audit local agent skill directories for broken links and drift'
   )
   local -a opts_with_args
   opts_with_args=(${_oooconf_global_opts_with_args[@]} )
@@ -1118,6 +1119,13 @@ _oooconf_agents_skills() {
             _oooconf_agents_skills_add
             return
             ;;
+          audit)
+            child_name=audit
+            words=("${(@)words[i,-1]}")
+            CURRENT=$(( CURRENT - i + 1 ))
+            _oooconf_agents_skills_audit
+            return
+            ;;
         esac
       done
       ;;
@@ -1134,6 +1142,7 @@ _oooconf_agents_skills_sync() {
     '--dry-run[preview without installing]' \
     '--agents[filter to specific agents]:value:(codex claude aider qwen cursor-agent opencode pi omp command-code antigravity)' \
     '--select[pick agents interactively]' \
+    '--local-only[sync local skill specs and hubs only]' \
     '*:arg:->args'
 
   case $state in
@@ -1162,6 +1171,20 @@ _oooconf_agents_skills_add() {
   _arguments -C \
     '--sync-now[sync after adding]' \
     '--check[check only]' \
+    '*:arg:->args'
+
+  case $state in
+  esac
+}
+
+_oooconf_agents_skills_audit() {
+  local context state line
+  typeset -A opt_args
+  local -a opts_with_args
+  opts_with_args=(${_oooconf_global_opts_with_args[@]} --agents)
+  _arguments -C \
+    '--agents[filter to specific agents]:value:(codex claude aider qwen cursor-agent opencode pi omp command-code antigravity)' \
+    '--fix[remove broken symlinks]' \
     '*:arg:->args'
 
   case $state in

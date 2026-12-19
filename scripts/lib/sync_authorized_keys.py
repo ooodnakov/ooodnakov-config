@@ -296,7 +296,10 @@ def is_windows_admin() -> bool:
     try:
         import ctypes
 
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return False
+        return bool(windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
 

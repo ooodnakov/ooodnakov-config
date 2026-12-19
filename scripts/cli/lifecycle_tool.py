@@ -81,9 +81,13 @@ class _PathIndex:
     def __init__(self) -> None:
         raw = os.environ.get("PATH")
         if raw is None:
-            try:
-                raw = os.confstr("CS_PATH")
-            except (AttributeError, ValueError):
+            confstr = getattr(os, "confstr", None)
+            if confstr is not None:
+                try:
+                    raw = confstr("CS_PATH")
+                except ValueError:
+                    raw = os.defpath
+            else:
                 raw = os.defpath
         entries = raw.split(os.pathsep) if raw else []
         if entries and sys.platform == "win32" and not os.environ.get("NODEFAULTCURRENTDIRECTORYINEXEPATH"):

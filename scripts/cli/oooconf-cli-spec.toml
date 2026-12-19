@@ -305,7 +305,7 @@ description = "manage agent skills and extensions"
 handler_id = "oooconf.agents.skills.sync"
 platforms = ["linux", "macos", "windows"]
 description = "synchronize configured skill specs across agents"
-options = { "--check" = "check only", "--dry-run" = "preview without installing", "--agents" = "filter to specific agents", "--select" = "pick agents interactively" }
+options = { "--check" = "check only", "--dry-run" = "preview without installing", "--agents" = "filter to specific agents", "--select" = "pick agents interactively", "--local-only" = "sync local skill specs and hubs only" }
 option_value_sets = { "--agents" = "agent_keys" }
 
 [commands.agents.subcommands.skills.subcommands.view]
@@ -319,6 +319,13 @@ handler_id = "oooconf.agents.skills.add"
 platforms = ["linux", "macos", "windows"]
 description = "add one shared skill source and optionally sync"
 options = { "--sync-now" = "sync after adding", "--check" = "check only" }
+
+[commands.agents.subcommands.skills.subcommands.audit]
+handler_id = "oooconf.agents.skills.audit"
+platforms = ["linux", "macos", "windows"]
+description = "audit local agent skill directories for broken links and drift"
+options = { "--agents" = "filter to specific agents", "--fix" = "remove broken symlinks" }
+option_value_sets = { "--agents" = "agent_keys" }
 
 [commands.fleet]
 handler_id = "oooconf.fleet"

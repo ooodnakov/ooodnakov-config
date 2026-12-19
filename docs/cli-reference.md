@@ -68,9 +68,10 @@ Operational examples remain hand-authored in `README.md` and the platform-native
 | `oooconf agents install` | install one specific agent CLI | linux, macos, windows | `oooconf.agents.install` | `--repo-root`, `--config`, `--all`, `--missing`, `--check`, `--dry-run` |
 | `oooconf agents install-scripts-build` | build standalone install scripts for agents | linux, macos, windows | `oooconf.agents.install-scripts-build` | — |
 | `oooconf agents skills` | manage agent skills and extensions | linux, macos, windows | `oooconf.agents.skills` | — |
-| `oooconf agents skills sync` | synchronize configured skill specs across agents | linux, macos, windows | `oooconf.agents.skills.sync` | `--check`, `--dry-run`, `--agents`, `--select` |
+| `oooconf agents skills sync` | synchronize configured skill specs across agents | linux, macos, windows | `oooconf.agents.skills.sync` | `--check`, `--dry-run`, `--agents`, `--select`, `--local-only` |
 | `oooconf agents skills view` | list global shared skills catalog via pnpm dlx | linux, macos, windows | `oooconf.agents.skills.view` | `--check`, `--json` |
 | `oooconf agents skills add` | add one shared skill source and optionally sync | linux, macos, windows | `oooconf.agents.skills.add` | `--sync-now`, `--check` |
+| `oooconf agents skills audit` | audit local agent skill directories for broken links and drift | linux, macos, windows | `oooconf.agents.skills.audit` | `--agents`, `--fix` |
 | `oooconf fleet` | synchronize this repo across SSH fleet hosts | linux, macos, windows | `oooconf.fleet` | — |
 | `oooconf fleet sync` | preflight, stash, pull, push, and re-link on SSH hosts with live progress, repairing unfinished hosts on request | linux, macos, windows | `oooconf.fleet.sync` | `--all`, `--repo-path`, `--branch`, `--jobs`, `--resolve`, `--no-push`, `--format`, `--dry-run`, `-h`, `--help` |
 | `oooconf secrets` | sync or validate local secret env files | linux, macos, windows | `oooconf.secrets` | — |

@@ -341,7 +341,12 @@ def decrypt_rsa_bytes(enc_string: str, private_key_der: bytes) -> bytes:
     if not isinstance(loaded, RSAPrivateKey):
         raise BitwardenCryptoError("Profile private key is not an RSA private key")
 
-    hash_alg: hashes.HashAlgorithm = hashes.SHA1() if enc_type == ENC_TYPE_RSA_2048_OAEP_SHA1_B64 else hashes.SHA256()
+    # Bitwarden Type 4 EncString protocol mandates RSA-OAEP-SHA1 for legacy org keys.
+    hash_alg: hashes.HashAlgorithm = (
+        hashes.SHA1()  # nosec B303
+        if enc_type == ENC_TYPE_RSA_2048_OAEP_SHA1_B64
+        else hashes.SHA256()
+    )
     try:
         return loaded.decrypt(
             ciphertext,

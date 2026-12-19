@@ -182,7 +182,7 @@ function Get-OooconfCompletions {
             Options = @()
             OptionsWithArgs = @()
             Values = @()
-            Subcommands = @('sync', 'view', 'add')
+            Subcommands = @('sync', 'view', 'add', 'audit')
             OptionValues = @{
             }
         }
@@ -192,6 +192,15 @@ function Get-OooconfCompletions {
             Values = @()
             Subcommands = @()
             OptionValues = @{
+            }
+        }
+        'agents:skills:audit' = @{
+            Options = @('--agents', '--fix')
+            OptionsWithArgs = @('--agents')
+            Values = @()
+            Subcommands = @()
+            OptionValues = @{
+                '--agents' = @('codex', 'claude', 'aider', 'qwen', 'cursor-agent', 'opencode', 'pi', 'omp', 'command-code', 'antigravity')
             }
         }
         'agents:skills:sync' = @{

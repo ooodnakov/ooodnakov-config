@@ -204,11 +204,14 @@ def _http_request(
         data = urllib.parse.urlencode(form_body).encode("utf-8")
         req_headers["Content-Type"] = "application/x-www-form-urlencoded; charset=utf-8"
 
+    if not url.lower().startswith(("https://", "http://")):
+        raise BitwardenError(f"Unsupported Bitwarden URL scheme: {url}")
+
     request = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     context = ssl.create_default_context() if url.lower().startswith("https://") else None
 
     try:
-        with urllib.request.urlopen(request, timeout=BW_TIMEOUT_SECONDS, context=context) as response:
+        with urllib.request.urlopen(request, timeout=BW_TIMEOUT_SECONDS, context=context) as response:  # nosec B310
             status_code = int(response.status)
             raw = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
