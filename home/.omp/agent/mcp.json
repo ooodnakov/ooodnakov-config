@@ -16,6 +16,10 @@
         "emusks": {
             "command": "emusks-mcp-run",
             "args": []
+        },
+        "elevenlabs": {
+            "type": "http",
+            "url": "https://api.elevenlabs.io/v1/mcp"
         }
     },
     "disabledServers": [
