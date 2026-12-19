@@ -34,11 +34,10 @@ def _diff(upstream: Path, clone: Path) -> list[str]:
 
 def test_sheet_tabs_panels_clone_is_sheet_tabs_plus_known_hunks() -> None:
     mods = _mods_dir()
-    if not mods.is_dir():
-        pytest.skip(f"Herdr app mods folder not installed: {mods}")
-
     upstream = mods / "sheet-tabs" / "main.js"
-    assert upstream.is_file(), f"shipped sheet-tabs mod missing from {mods}"
+    if not upstream.is_file():
+        pytest.skip(f"Herdr shipped sheet-tabs mod not installed: {upstream}")
+
     assert CLONE.is_file(), f"tracked sheet-tabs-panels clone missing: {CLONE}"
 
     expected = EXPECTED_DIFF.read_text(encoding="utf-8").splitlines()

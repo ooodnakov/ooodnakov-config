@@ -69,6 +69,7 @@ if command -v fnm >/dev/null 2>&1; then
     (fnm env --shell bash --use-on-cd 2>/dev/null || fnm env --shell bash) > "$_oooconf_fnm_cache" 2>/dev/null
   fi
   if [ -s "$_oooconf_fnm_cache" ]; then
+    # shellcheck source=/dev/null
     . "$_oooconf_fnm_cache"
   else
     eval "$(fnm env --shell bash --use-on-cd 2>/dev/null || fnm env --shell bash)"

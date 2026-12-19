@@ -87,7 +87,7 @@ Add-PathEntry -PathEntry $pnpmHome
 Add-PathEntry -PathEntry (Join-Path $pnpmHome "bin")
 
 # fnm (Fast Node Manager) - match its installer location on Windows.
-if (Get-Command fnm -ErrorAction SilentlyContinue) {
+if (Get-Command fnm -ErrorAction Ignore) {
     $fnmDir = if ($env:FNM_DIR) { $env:FNM_DIR } else { Join-Path $HOME ".local/share/fnm" }
     $env:FNM_DIR = $fnmDir
     $fnmMultishell = Join-Path $env:LOCALAPPDATA "fnm_multishells"
@@ -107,7 +107,7 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
     }
 }
 
-if (-not (Get-Command o -ErrorAction SilentlyContinue) -and (Get-Command oooconf -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command o -ErrorAction Ignore) -and (Get-Command oooconf -ErrorAction Ignore)) {
     function global:o {
         oooconf @args
     }
@@ -189,7 +189,7 @@ function Invoke-CachedCompletionScript {
         [switch]$Lazy
     )
 
-    $toolCommand = Get-Command $Tool -ErrorAction SilentlyContinue
+    $toolCommand = Get-Command $Tool -ErrorAction Ignore
     if (-not $toolCommand) {
         return
     }
@@ -197,7 +197,7 @@ function Invoke-CachedCompletionScript {
     $cacheFile = Join-Path $env:OOODNAKOV_CACHE_HOME "completions/$Name.ps1"
     $cacheStale = -not (Test-Path -LiteralPath $cacheFile)
     if (-not $cacheStale) {
-        $toolItem = Get-Item -LiteralPath $toolCommand.Source -ErrorAction SilentlyContinue
+        $toolItem = Get-Item -LiteralPath $toolCommand.Source -ErrorAction Ignore
         $cacheItem = Get-Item -LiteralPath $cacheFile
         $cacheStale = $null -ne $toolItem -and $toolItem.LastWriteTime -gt $cacheItem.LastWriteTime
     }
@@ -234,7 +234,7 @@ Invoke-CachedCompletionScript -Name glow -Tool glow -Generator { glow completion
 
 Invoke-CachedCompletionScript -Name fd -Tool fd -Generator { fd --gen-completions powershell }
 
-if (Get-Command direnv -ErrorAction SilentlyContinue) {
+if (Get-Command direnv -ErrorAction Ignore) {
     $gitBash = "C:\Program Files\Git\bin\bash.exe"
     if (Test-Path $gitBash) {
         $env:DIRENV_BASH = $gitBash
