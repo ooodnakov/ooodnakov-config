@@ -15,7 +15,8 @@ done
 echo "OK: All entrypoint and setup/lib .sh files have valid syntax."
 
 echo "=== Testing bootstrap argument parsing ==="
-if bash bootstrap.sh --help 2>&1 | grep -q "minimal"; then
+bootstrap_help="$(bash bootstrap.sh --help 2>&1)"
+if grep -q "minimal" <<< "$bootstrap_help"; then
   echo "OK: bootstrap help documents the minimal mode."
 else
   echo "FAIL: bootstrap help does not document minimal mode." >&2
@@ -27,7 +28,7 @@ if bash bootstrap.sh bogus >/dev/null 2>&1; then
 fi
 echo "OK: bootstrap rejects unknown arguments."
 
-if bash bootstrap.sh --help 2>&1 | grep -q -- "--min-dep"; then
+if grep -q -- "--min-dep" <<< "$bootstrap_help"; then
   echo "OK: bootstrap help documents --min-dep."
 else
   echo "FAIL: bootstrap help does not document --min-dep." >&2
@@ -67,7 +68,7 @@ if shell_out="$(
     printf " new-install:[%s]" "${DEPENDENCY_SUMMARY[*]:-}"
   ' _ "$REPO_ROOT" 2>&1
 )"; then
-  if printf "%s" "$shell_out" | grep -q "present-flag:\[\] new-install:\[zsh default shell:"; then
+  if grep -q "present-flag:\[\] new-install:\[zsh default shell:" <<< "$shell_out"; then
     echo "OK: default-shell changes only run for a fresh zsh install and skip non-interactively."
   else
     echo "FAIL: unexpected default-shell output: $shell_out" >&2
@@ -110,8 +111,8 @@ elif docker_out="$(
     printf "SUMMARY:%s" "${DEPENDENCY_SUMMARY[*]}"
   ' _ "$REPO_ROOT" 2>&1
 )"; then
-  if printf "%s" "$docker_out" | grep -q "install_packages:pacman docker docker-compose" &&
-     printf "%s" "$docker_out" | grep -q "docker: install attempted"; then
+  if grep -q "install_packages:pacman docker docker-compose" <<< "$docker_out" &&
+     grep -q "docker: install attempted" <<< "$docker_out"; then
     echo "OK: docker dependency installs the engine through the package manager."
   else
     echo "FAIL: docker dependency did not dispatch an engine install: $docker_out" >&2
@@ -126,7 +127,7 @@ echo "=== Testing dry-run with central TOML parser ==="
 echo "Running oooconf deps --dry-run (verifies central TOML parser, no scattered lists/overrides)..."
 output=$(./scripts/setup/ooodnakov.sh deps --dry-run rtk bat pnpm nvim 2>&1)
 echo "$output" | grep -E "(dry-run|Dependency summary|complete|skipping)" || true
-if echo "$output" | grep -qE "(Dependency summary|complete|dry-run)"; then
+if grep -qE "(Dependency summary|complete|dry-run)" <<< "$output"; then
   echo "OK: dry-run completed successfully via central TOML."
 else
   echo "WARNING: dry-run output unexpected (but return code was 0)."
@@ -136,7 +137,7 @@ echo "=== Testing managed tool lookup (get_managed_tool) ==="
 # Simple validation that the helper path is exercised (no hard-coded lists)
 STATE_HOME="/tmp/test_state"
 export STATE_HOME
-if ./scripts/setup/ooodnakov.sh deps --dry-run rtk 2>&1 | grep -qE "(dry-run|rtk|Dependency summary|complete)"; then
+if grep -qE "(dry-run|rtk|Dependency summary|complete)" < <(./scripts/setup/ooodnakov.sh deps --dry-run rtk 2>&1); then
   echo "OK: managed tool lookup and TOML path exercised."
 else
   echo "INFO: managed tool lookup skipped (normal in minimal env)."

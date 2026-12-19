@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-focused_line="$(umbriel workspaces | grep -m1 '(focused)' || true)"
+focused_line="$(grep -m1 '(focused)' < <(umbriel workspaces) || true)"
 
 if [[ -z "$focused_line" ]]; then
   echo "umbriel-mirror: umbriel did not report a focused output" >&2

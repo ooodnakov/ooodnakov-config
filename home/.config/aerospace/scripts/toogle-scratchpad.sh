@@ -16,9 +16,10 @@ get_app_ids() {
 }
 
 is_on_current_workspace() {
-    aerospace list-windows --workspace "$CURRENT_WS" \
-        --format '%{app-bundle-id}' |
-        grep -Fxq "$APP_ID"
+    grep -Fxq "$APP_ID" < <(
+        aerospace list-windows --workspace "$CURRENT_WS" \
+            --format '%{app-bundle-id}'
+    )
 }
 
 focused_app_id() {
