@@ -42,10 +42,16 @@
 
 Use [Worktrunk](https://github.com/max-sixty/worktrunk) (`wt` or `git-wt` on Windows) for git worktree work. Prefer `wt switch --create <branch>` over `git worktree add`, inspect with `wt list`, and clean up with `wt remove`. Load the `worktrunk` skill for hooks, config, and LLM commit-message guidance. Per-agent integrations: `wt config plugins <agent> install` (Claude Code, Codex, OpenCode, Pi, oh-my-pi).
 
+## Semantic Code Intelligence & Reverse Engineering (LSP / REA)
+
+- **LSP (`lsp` / `cclsp` MCP):** When mounted on TypeScript/JavaScript, Python, Rust, or Go codebases, prefer semantic LSP tools (`find_definition`, `find_references`, `rename_symbol`, `get_diagnostics`, `prepare_call_hierarchy`) over regex for symbol navigation, safe cross-file renames, and compiler/type diagnostics.
+- **REA (`rea` MCP):** Use for reverse engineering shipped binaries, APKs, Electron/ASAR/JS bundles, .NET assemblies, firmware images, network captures, or runtime instrumentation (load the `reverse-engineer-anything` skill first when present). Do not use REA for ordinary source-repository analysis.
+
 ## Persistent Memory (Engram)
 
 When the `engram` MCP server (or native Engram memory tools) is mounted, use it as the shared cross-session memory across agents and hosts:
 
+- **Project scoping (required):** Always pass an explicit `project` argument (active repository/workspace basename, `homelab` for server/infra work, or `global` for cross-project notes) on `mem_save`, `mem_session_summary`, `mem_context`, and project-scoped `mem_search` — never rely on MCP server `cwd`, which can default to a plugin directory.
 - **Recall:** Before non-trivial project or homelab work, call `mem_context` or `mem_search` with distinctive keywords, then read full matches via `mem_get_observation` (snippets alone are not identity evidence).
 - **Selective save:** Persist only verified, durable knowledge that is costly to reconstruct — architectural decisions with rationale, non-obvious root causes/fixes, environment constraints, user preferences, and resumption-relevant pending work. Never save secrets, tokens, passwords, raw logs, speculation, or routine progress.
 - **Update over duplicate:** Search the intended project/scope first and read candidates in full; use `mem_update` by ID for the same bounded topic, or `mem_save` with a deliberate `topic_key` (`What`, `Why`, `Where`, `Learned`) for a new topic.
