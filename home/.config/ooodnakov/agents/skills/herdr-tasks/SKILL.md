@@ -5,12 +5,12 @@ description: "Use when delegating work inside Herdr, or when the user wants to s
 
 # Herdr tasks and artifacts
 
-Herdr's Tasks panel lists the tasks of a folder, the live status of each task's agent, that agent's last screen, and the artifact it published. Two commands drive it, and both talk to the same per-folder store:
+Herdr's Tasks panel lists the tasks of a folder, the live status of each task's agent, and the result artifact linked to that task. Two commands drive it:
 
-- `herdr-task` — one task list per folder: `add`, `spawn`, `label`, `bind`, `set`, `list`, `show`, `rm`, `kill`.
-- `herdr-artifact` — reports and notes per folder: `add`, `update`, `list`, `show`, `rm`.
+- `herdr-task` — one task list per folder: `add`, `spawn`, `finish`, `label`, `bind`, `set`, `list`, `show`, `rm`, `kill`.
+- `herdr-artifact` — versioned reports: `add`, `update`, `list`, `show`, `rm`. Artifacts may carry `task_id`.
 
-Act on `--folder …`, else the current git worktree, else the cwd; `--json` for machine-readable output.
+Act on `--folder …`, else the current git worktree, else the cwd; `--json` is intended for scripts.
 
 ## Delegate: one task, one agent, the same harness
 
@@ -45,22 +45,21 @@ herdr-task list --ready                                        # only tasks you 
 
 A task whose blockers are not `done` shows `after N` in the panel and a DEPENDS ON block in its detail; `spawn` refuses it until they finish (`--force` overrides), and the CLI rejects cycles. Do not start a waiting task: finish its blockers first, then `list --ready` again.
 
-## Publish the result: every task ends in an artifact
+## Finish protocol and ownership
 
-A task is not finished until its result is an artifact — the panel's OUTPUT is only the agent's last screen; the artifact is what the human keeps and can re-read:
+The child owns the report: it sees the real logs, screenshots, diff, and checks, so it SHOULD publish its own result before exiting:
 
 ```sh
-herdr-artifact add "Review the retry logic" --from /tmp/report.md --folder <folder>
-# or, for something short: --text "Markdown…"
-herdr-artifact update a-20261024-9f31c2 --from /tmp/report.md   # a later version
-herdr-task set t-20261024-ab12cd done
+herdr-task finish <task-id> --from /tmp/report.md
+# creates a linked artifact, stores result_artifact on the task, and marks it done
 ```
 
-Write the report to a temp file, never into the repo. Include what changed and how it was verified; keep it short. The artifact appears in the Artifacts panel beside the tasks list.
+Use `--text` for a short report. Use `herdr-artifact add/update --task <task-id>` when publishing or revising a report without closing the task. The report belongs in an artifact, not only in the terminal tail.
 
+The parent verifies the linked artifact and the underlying evidence. It is a recovery owner, not the default owner: if the child is blocked by auth/permissions, exits before publishing, or leaves only a terminal report, the parent may publish or update the artifact and then close the task. If an artifact already exists, update it; do not create a duplicate.
 ## Windows
 
-`herdr-task` and `herdr-artifact` are extensionless Python scripts. PowerShell and cmd resolve the `.ps1`/`.cmd` wrappers linked beside them, so plain `herdr-task …` works there. A bash on Windows that runs non-binaries as shell scripts (omp's embedded bash, which ignores shebangs) cannot: call `python "$HOME/.local/bin/herdr-task" …`, or define the names once in the session:
+`herdr-task` and `herdr-artifact` are extensionless Python scripts. PowerShell and cmd resolve the `.ps1`/`.cmd` wrappers linked beside them, so plain `herdr-task …` and `herdr-artifact …` work there. The embedded bash on Windows cannot execute extensionless Python scripts directly; call them through Python:
 
 ```sh
 herdr-task() { python "$HOME/.local/bin/herdr-task" "$@"; }
@@ -69,8 +68,10 @@ herdr-artifact() { python "$HOME/.local/bin/herdr-artifact" "$@"; }
 
 ## Rules
 
-- One task per delegated piece of work, with a note the agent can act on.
-- Never invent an id: `herdr-task list` first, or use the id `add` printed.
-- Keep status honest: `doing` while it runs, `blocked` when it needs the human, `done` only after the artifact exists.
+- One task per delegated piece of work, with a note containing the exact command, allowed files, acceptance checks, and required report fields.
+- Never invent an id: `herdr-task list` first, or use the id printed by `add`.
+- Keep status honest: `doing` while it runs, `blocked` when it needs the human, `done` only after a linked artifact exists.
+- A child may finish its own task, but must not create unrelated or nested tasks unless explicitly asked.
 - Agents you start from a task terminal are sub-agents automatically (`parent`) and count under the task.
-- Don't `kill` a terminal the human opened or is typing in; the panel's Stop button is theirs.
+- Don't `kill` a terminal the human opened or is typing into; the panel's Stop button is theirs.
+- For room-creating QA, use one visible Herdr terminal at a time; direct background QA is not a delegated substitute.

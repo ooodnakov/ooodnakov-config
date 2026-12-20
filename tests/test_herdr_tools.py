@@ -187,6 +187,40 @@ def test_artifact_versions_and_content(tmp_path: Path, tools, capsys: pytest.Cap
     assert artifact.main(["rm", artifact_id, "--folder", folder]) == 0
     assert not (store / "artifacts" / "files" / artifact_id).exists()
 
+def test_finish_publishes_linked_artifact_and_marks_task_done(
+    tmp_path: Path, tools, capsys: pytest.CaptureFixture[str]
+) -> None:
+    task, artifact = tools
+    folder = str(tmp_path / "repo")
+    assert task.main(["add", "Run the review", "--folder", folder]) == 0
+    task_id = capsys.readouterr().out.split()[0]
+
+    assert task.main(["--json", "finish", task_id, "--text", "# Result\n\nGreen.", "--folder", folder]) == 0
+    finished = json.loads(capsys.readouterr().out)
+    assert finished["status"] == "done"
+    artifact_id = finished["result_artifact"]
+
+    assert artifact.main(["show", "--json", artifact_id, "--folder", folder]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["task_id"] == task_id
+    assert saved["content"] == "# Result\n\nGreen."
+
+
+def test_artifact_update_can_associate_existing_task(
+    tmp_path: Path, tools, capsys: pytest.CaptureFixture[str]
+) -> None:
+    task, artifact = tools
+    folder = str(tmp_path / "repo")
+    assert task.main(["add", "Review", "--folder", folder]) == 0
+    task_id = capsys.readouterr().out.split()[0]
+    assert artifact.main(["add", "Report", "--text", "draft", "--folder", folder]) == 0
+    artifact_id = capsys.readouterr().out.split()[0]
+
+    assert artifact.main(["update", artifact_id, "--text", "final", "--task", task_id, "--folder", folder]) == 0
+    capsys.readouterr()
+    assert artifact.main(["show", "--json", artifact_id, "--folder", folder]) == 0
+    assert json.loads(capsys.readouterr().out)["task_id"] == task_id
+
 
 def test_json_flag_before_the_command(tmp_path: Path, tools, capsys: pytest.CaptureFixture[str]) -> None:
     task, _ = tools

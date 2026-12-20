@@ -98,6 +98,27 @@ def task_set(args: argparse.Namespace) -> None:
         task["status"] = args.status
         task["updated"] = now()
     emit(args, task, f"{task['id']}  {previous} -> {task['status']}")
+def task_finish(args: argparse.Namespace) -> None:
+    folder = folder_for(args.folder)
+    _, data = read_list("tasks", "tasks", folder)
+    task = find(data["tasks"], args.id)
+    title = " ".join(args.artifact_title).strip() if args.artifact_title else f"{task['title']} — result"
+    artifact_cli = os.path.join(os.path.dirname(os.path.realpath(__file__)), "herdr-artifact")
+    content_args = ["--json", "add", title, "--folder", folder, "--task", task["id"]]
+    content_args += ["--from", args.source] if args.source else ["--text", args.text]
+    result = subprocess.run([sys.executable, artifact_cli, *content_args], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Fail(result.stderr.strip() or "herdr-artifact add failed")
+    try:
+        artifact = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise Fail(f"herdr-artifact returned invalid JSON: {result.stdout.strip()}") from error
+    with edit_list("tasks", "tasks", folder) as data:
+        task = find(data["tasks"], args.id)
+        task["status"] = "done"
+        task["result_artifact"] = artifact["id"]
+        task["updated"] = now()
+    emit(args, task, f"{task['id']}  done  artifact {artifact['id']}")
 
 
 def terminal_name(text: str, fallback: str) -> str:
@@ -423,6 +444,13 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("-s", "--status", default="todo", choices=TASK_STATUSES)
     add.add_argument("-a", "--after", action="append", metavar="ID", help="a task that must be done first (repeatable)")
     add.set_defaults(handler=task_add)
+    finish = commands.add_parser("finish", parents=[common], help="publish a result artifact and mark the task done")
+    finish.add_argument("id")
+    finish.add_argument("--artifact-title", nargs="+", help="artifact title (default: '<task> — result')")
+    finish_content = finish.add_mutually_exclusive_group(required=True)
+    finish_content.add_argument("-f", "--from", dest="source", help="read the report from FILE (or -)")
+    finish_content.add_argument("-t", "--text", help="the report content")
+    finish.set_defaults(handler=task_finish)
 
     change = commands.add_parser("set", parents=[common], help="change a task's status")
     change.add_argument("id")

@@ -123,13 +123,21 @@ def read_content(root: Path, artifact: dict) -> str:
         raise Fail(f"cannot read {path}: {error}") from error
 
 
+def resolve_task_id(folder: str, task_id: str | None) -> str | None:
+    if task_id is None:
+        return None
+    _, tasks = read_list("tasks", "tasks", folder)
+    return find(tasks["tasks"], task_id)["id"]
 def artifact_add(args: argparse.Namespace) -> None:
     title = " ".join(args.title).strip()
     if not title:
         raise Fail("an artifact needs a title")
     content, kind = content_for(args)
     folder = folder_for(args.folder)
+    task_id = resolve_task_id(folder, args.task)
     artifact = {"id": new_id("a"), "title": title, "kind": kind, "created": now(), "updated": now(), "versions": []}
+    if task_id:
+        artifact["task_id"] = task_id
     root = data_root()
     with edit_list("artifacts", "artifacts", folder) as data:
         version = write_version(root, artifact, kind, content)
@@ -149,6 +157,8 @@ def artifact_update(args: argparse.Namespace) -> None:
     root = data_root()
     with edit_list("artifacts", "artifacts", folder) as data:
         artifact = find(data["artifacts"], args.id)
+        if args.task is not None:
+            artifact["task_id"] = resolve_task_id(folder, args.task)
         version = write_version(root, artifact, kind, content)
         artifact["kind"] = kind
         artifact["updated"] = version["at"]
@@ -226,11 +236,13 @@ def build_parser() -> argparse.ArgumentParser:
     add = commands.add_parser("add", parents=[common], help="add an artifact")
     add.add_argument("title", nargs="+")
     content_options(add)
+    add.add_argument("--task", help="associate the artifact with a Herdr task id")
     add.set_defaults(handler=artifact_add)
 
     update = commands.add_parser("update", parents=[common], help="add a version to an artifact")
     update.add_argument("id")
     content_options(update)
+    update.add_argument("--task", help="associate the artifact with a Herdr task id")
     update.set_defaults(handler=artifact_update)
 
     listing = commands.add_parser("list", parents=[common], help="list artifacts")
