@@ -107,12 +107,10 @@ try {
     }
     $plainRow = Remove-FzfUnifiedAnsi -Text $row
     $fields = @($plainRow.Trim() -split '\s+')
-    Assert-True ($fields.Count -ge 4) "row has at least four fields (got '$plainRow')"
-    if ($fields.Count -ge 4) {
+    Assert-True ($fields.Count -eq 2) "row has only rank and command (got '$plainRow')"
+    if ($fields.Count -eq 2) {
         Assert-True ($fields[0] -eq '2') "field 1 is the rank"
-        Assert-True ($fields[1] -eq '2024-01-02') "field 2 is the date"
-        Assert-True ($fields[2] -eq '03:04:05') "field 3 is the time"
-        Assert-True ($fields[3] -eq 'new1') "field 4 is the command"
+        Assert-True ($fields[1] -eq 'new1') "field 2 is the command"
     }
 
     Write-Host "`n6. Checking the history picker and completion rows..."
@@ -137,9 +135,9 @@ try {
         $state
     } $historyFile
     Assert-True ($probe.Nul -and $probe.Rows.Count -eq 4) "history picker sends distinct commands with NUL separators"
-    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[1]) -ceq "2 - - multi `n  ") "blank continuation terminates a multiline command"
-    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[2]) -ceq '3 2024-01-02 03:04:05 old') "picker and public formatter agree on timestamps"
-    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[3]) -ceq '4 - - OLD') "timestamps are case-sensitive"
+    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[1]) -ceq "2 multi `n  ") "blank continuation terminates a multiline command"
+    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[2]) -ceq '3 old') "picker rows contain rank and command only"
+    Assert-True ((Remove-FzfUnifiedAnsi $probe.Rows[3]) -ceq '4 OLD') "picker preserves command order without timestamps"
     Assert-True ($probe.Copied -ceq 'old' -and $probe.Restores -eq 1) "Ctrl-Y copies the original command by rank and restores the prompt"
     $positions = & $module {
         function Get-PSReadLineOption { @{ ExtraPromptLineCount = $extraLines } }
@@ -163,11 +161,11 @@ try {
     $rows = & $module { param($c) ConvertTo-FzfUnifiedCompletionRows $c } $candidates
     $decode = { param($hex) [System.Text.Encoding]::UTF8.GetString([Convert]::FromHexString($hex)) }
     $previewQuoted = $rows[0].Split("`t")[2]
-    Assert-True ((& $decode $previewQuoted) -eq '.\a b.txt') "quoted completion text decodes to its raw path (got '$(& $decode $previewQuoted)')"
+    Assert-True ((& $decode $previewQuoted) -eq './a b.txt') "quoted completion text decodes to a forward-slash path (got '$(& $decode $previewQuoted)')"
     $previewApostrophe = $rows[1].Split("`t")[2]
-    Assert-True ((& $decode $previewApostrophe) -eq ".\O'Brien.txt") "apostrophes survive hex encoding (got '$(& $decode $previewApostrophe)')"
+    Assert-True ((& $decode $previewApostrophe) -eq "./O'Brien.txt") "apostrophes survive while path separators normalize (got '$(& $decode $previewApostrophe)')"
     $previewPlain = $rows[2].Split("`t")[2]
-    Assert-True ((& $decode $previewPlain) -eq ".\-18-windows.xml") "plain completion text round-trips (got '$(& $decode $previewPlain)')"
+    Assert-True ((& $decode $previewPlain) -eq './-18-windows.xml') "plain completion text normalizes path separators (got '$(& $decode $previewPlain)')"
     Assert-True ($previewPlain -match '^[0-9A-Fa-f]*$') "preview argument contains only hex digits (got '$previewPlain')"
     $pick = & $module {
         param($c)
@@ -185,8 +183,8 @@ try {
         $state.Cancelled = Select-FzfUnifiedCompletion $c
         $state
     } $candidates
-    Assert-True ($pick.Single -ceq $candidates[0].CompletionText -and $pick.Opens -eq 2) "single candidate skips fzf"
-    Assert-True ($pick.Selected -ceq $candidates[3].CompletionText) "selection preserves exact text without extra fields"
+    Assert-True ($pick.Single -ceq "'./a b.txt'" -and $pick.Opens -eq 2) "single candidate skips fzf and uses forward slashes"
+    Assert-True ($pick.Selected -ceq "'тест`t`nabc'") "selection preserves completion text without extra fields"
     Assert-True ($null -eq $pick.Cancelled -and $pick.Restores -eq 2) "cancel inserts nothing and repaints once"
     $sampleCommand = $pick.Preview.Replace('{3}', "'$previewQuoted'")
     $sampleErrors = $null
@@ -199,6 +197,77 @@ try {
     }
     Assert-True (($gitRefs.CompletionText -join ',') -ceq 'main,maint,maint') "Git filters by prefix and deduplicates with zero or one native candidate"
 
+
+    $walkerRoot = & $module {
+        function Test-Path { param($LiteralPath, $PathType) $true }
+        function Resolve-Path { param($LiteralPath) [pscustomobject]@{ Path = 'C:\repo\.omp' } }
+        function Get-Location { [pscustomobject]@{ ProviderPath = 'C:\repo' } }
+        Resolve-FzfUnifiedWalkerRoot -PathQuery './.omp/agent/'
+    }
+    Assert-True ($walkerRoot -eq '.omp') "Ctrl-T scopes slash path queries to a relative directory"
+
+    $token = & $module {
+        $found = Find-FzfUnifiedPathToken -Buffer 'bat .omp/' -Cursor 9
+        @{
+            Token  = $found.Token
+            Start  = $found.Start
+            Length = $found.Length
+            Query  = (ConvertTo-FzfUnifiedPathToken -Buffer 'bat .omp/' -Cursor 9)
+        }
+    }
+    Assert-True ($token.Query -ceq '.omp/') "Ctrl-T keeps the typed '/' separator in the fzf query"
+    $bareToken = & $module { ConvertTo-FzfUnifiedPathToken -Buffer 'bat' -Cursor 3 }
+    Assert-True ($null -eq $bareToken) "Ctrl-T does not treat a bare command word as a path filter"
+    $dotToken = & $module { ConvertTo-FzfUnifiedPathToken -Buffer 'bat .' -Cursor 5 }
+    Assert-True ($dotToken -ceq '.') "Ctrl-T keeps a dot directory token"
+    Assert-True ($token.Start -eq 4 -and $token.Length -eq 5) "Ctrl-T locates the typed token so it can be replaced"
+
+    $scopedArguments = & $module { Get-FzfUnifiedFileArguments -PathQuery '.omp/' -WalkerRoot '.omp/' -Scoped }
+    $scopedQueryIndex = [array]::IndexOf([array]$scopedArguments, '--query')
+    Assert-True ($scopedQueryIndex -ge 0 -and $scopedArguments[$scopedQueryIndex + 1] -ceq '.omp/') "Ctrl-T scoped arguments keep the typed query even when it equals the root"
+    Assert-True (@($scopedArguments | Where-Object { $_ -like '--walker*' }).Count -eq 0) "Ctrl-T scoped arguments disable the walker"
+
+    $walkerArguments = & $module { Get-FzfUnifiedFileArguments -PathQuery '.omp/' -WalkerRoot '.omp' }
+    $walkerQueryIndex = [array]::IndexOf([array]$walkerArguments, '--query')
+    Assert-True (($walkerArguments -contains '--walker=file,dir,hidden') -and ($walkerArguments -notcontains '--walker=file,dir,follow,hidden')) "Ctrl-T fallback does not follow symlink trees"
+    if (Get-Command fd -CommandType Application -ErrorAction SilentlyContinue) {
+        $listingCommand = & $module { Get-FzfUnifiedListingCommand }
+        Assert-True ($listingCommand -like '*--path-separator /') "Ctrl-T listing command forces forward slashes"
+        $reloadArguments = & $module { param($cmd) Get-FzfUnifiedFileArguments -PathQuery '.omp/' -WalkerRoot $null -ListingCommand $cmd } $listingCommand
+        $reloadQueryIndex = [array]::IndexOf([array]$reloadArguments, '--query')
+        Assert-True ($reloadQueryIndex -ge 0 -and $reloadArguments[$reloadQueryIndex + 1] -ceq '.omp/') "Ctrl-T reload listing keeps the typed '/' query"
+        Assert-True (@($reloadArguments | Where-Object { $_ -like '--walker*' }).Count -eq 0) "Ctrl-T reload listing disables the walker"
+        Assert-True (@($reloadArguments | Where-Object { $_ -like 'start:reload(*' }).Count -eq 1) "Ctrl-T reload listing streams rows on start"
+    }
+    if (Get-Command fd -CommandType Application -ErrorAction SilentlyContinue) {
+        $scopedDir = Join-Path $TempRoot 'scoped'
+        New-Item -ItemType Directory -Path $scopedDir -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $scopedDir 'fzf-scoped.txt') -Value 'x'
+        $scopedPrefix = ($scopedDir -replace '\\', '/') + '/'
+        $scopedRows = & $module { param($root) Get-FzfUnifiedScopedPickerInput -WalkerRoot $root } $scopedDir
+        Assert-True (@($scopedRows | Where-Object { $_ -match '\\' }).Count -eq 0) "Ctrl-T scoped rows use forward slashes"
+        Assert-True (@($scopedRows | Where-Object { $_.StartsWith($scopedPrefix) -and $_ -like '*fzf-scoped.txt' }).Count -eq 1) "Ctrl-T scoped rows keep the full root prefix"
+    }
+
+    $promptRestore = & $module {
+        $state = @{ Calls = 0; Before = -1; Input = -1 }
+        function Invoke-FzfUnifiedPromptRestore {
+            param([int]$BeforePicker = -1, [int]$InputRows = 0)
+            $state.Calls++
+            $state.Before = $BeforePicker
+            $state.Input = $InputRows
+        }
+        function Get-FzfUnifiedPromptState { [pscustomobject]@{ BeforePicker = 41; InputRows = 2 } }
+        function Invoke-FzfUnifiedPromptPrepare {}
+        function Invoke-FzfUnifiedProcessCore {
+            param($Arguments, [switch]$NoRedirectInput)
+            @{ ExitCode = 130; Lines = @() }
+        }
+        Invoke-FzfUnifiedFiles
+        $state
+    }
+    Assert-True ($promptRestore.Calls -eq 1 -and $promptRestore.Before -eq 41 -and $promptRestore.Input -eq 2) "Ctrl-T restores the saved prompt geometry exactly once"
+
     if (Get-Command fzf -CommandType Application -ErrorAction SilentlyContinue) {
         $actualPick = & $module {
             param($c)
@@ -209,7 +278,7 @@ try {
             }
             Select-FzfUnifiedCompletion $c
         } $candidates
-        Assert-True ($actualPick -ceq $candidates[1].CompletionText) "real fzf returns the quoted completion without preview hex"
+        Assert-True ($actualPick -ceq "'./O''Brien.txt'") "real fzf returns the completion with forward slashes and preserved quoting"
     }
 
     $untouched = & $module {

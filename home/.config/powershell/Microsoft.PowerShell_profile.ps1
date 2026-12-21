@@ -287,7 +287,15 @@ $FzfUnifiedManifest = @(
     (Join-Path $PSScriptRoot 'fzf-unified/PwshFzfUnified.psd1')
 ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if ((Test-InteractiveConsoleHost) -and (Test-ModuleAvailable PSReadLine) -and $FzfUnifiedManifest) {
-    Import-Module $FzfUnifiedManifest -DisableNameChecking -ErrorAction SilentlyContinue
+    # -Force makes a manual `. $PROFILE` pick up edits: without it an already
+    # loaded module keeps its old key bindings until a new shell starts.
+    Import-Module $FzfUnifiedManifest -Force -DisableNameChecking -ErrorAction SilentlyContinue
+    # Rebind explicitly after a forced reload so an existing PSReadLine session
+    # cannot retain a handler scriptblock from the previous module instance.
+    try {
+        Unregister-FzfUnifiedKeyBindings -ErrorAction SilentlyContinue
+        Register-FzfUnifiedKeyBindings -ErrorAction SilentlyContinue
+    } catch { }
     if (Get-Command Set-FzfUnifiedOption -ErrorAction SilentlyContinue) {
         Set-FzfUnifiedOption -TransientPromptHandler {
             try { if ($global:_ompTransientPrompt) { Set-TransientPrompt } } catch { }

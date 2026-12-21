@@ -78,6 +78,19 @@ function Get-FzfUnifiedPreviewCommand {
     return "& '$escaped'"
 }
 
+function ConvertTo-FzfUnifiedForwardSlashPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if ($IsWindows) {
+        return $Path.Replace('\', '/')
+    }
+    return $Path
+}
+
 function ConvertTo-FzfUnifiedQuotedPath {
     [CmdletBinding()]
     param(
@@ -85,10 +98,25 @@ function ConvertTo-FzfUnifiedQuotedPath {
         [string]$Path
     )
 
+    $Path = ConvertTo-FzfUnifiedForwardSlashPath -Path $Path
     if ($Path -match '[\s"''`$;&|(){}<>@#,]') {
         return "'" + ($Path -replace "'", "''") + "'"
     }
     return $Path
+}
+
+function ConvertTo-FzfUnifiedCompletionText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Text
+    )
+
+    $raw = $Text
+    if ($raw.Length -ge 2 -and $raw.StartsWith("'") -and $raw.EndsWith("'")) {
+        $raw = $raw.Substring(1, $raw.Length - 2).Replace("''", "'")
+    }
+    return ConvertTo-FzfUnifiedQuotedPath -Path $raw
 }
 
 function Invoke-FzfUnifiedProcessCore {
@@ -267,6 +295,33 @@ function Get-FzfUnifiedPromptRow {
     $extra = (Get-PSReadLineOption).ExtraPromptLineCount
     return [math]::Max(0, $AfterPicker - $InputRows - $extra)
 }
+function Get-FzfUnifiedPromptState {
+    $beforePicker = -1
+    $inputRows = 0
+    try {
+        if (-not [Console]::IsOutputRedirected) {
+            $beforePicker = [Console]::CursorTop
+            $buffer = ''
+            $cursor = 0
+            [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$buffer, [ref]$cursor)
+            if ($cursor -gt 0) {
+                [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition(0)
+                try {
+                    $inputRows = $beforePicker - [Console]::CursorTop
+                } finally {
+                    [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($cursor)
+                }
+            }
+        }
+    } catch {
+        $beforePicker = -1
+        $inputRows = 0
+    }
+    return [pscustomobject]@{
+        BeforePicker = $beforePicker
+        InputRows    = $inputRows
+    }
+}
 
 function Invoke-FzfUnifiedPromptRestore {
     param([int]$BeforePicker = -1, [int]$InputRows = 0)
@@ -444,14 +499,11 @@ function ConvertFrom-FzfUnifiedHistoryLines {
 function Get-FzfUnifiedHistoryRowFormat {
     param([int]$RankWidth, [hashtable]$Colors)
 
-    # Build ANSI wrappers once per picker. A string '-' ignores both date formats.
     if ($null -eq $Colors) { $Colors = @{} }
     $width = [math]::Max(1, $RankWidth)
     $rank = Format-FzfUnifiedAnsiText -Text "{0,$width}" -Sgr $Colors['Event']
-    $date = Format-FzfUnifiedAnsiText -Text '{1:yyyy-MM-dd}' -Sgr $Colors['Date']
-    $time = Format-FzfUnifiedAnsiText -Text '{1:HH:mm:ss}' -Sgr $Colors['Time']
-    $command = Format-FzfUnifiedAnsiText -Text '{2}' -Sgr $Colors['Command']
-    return "$rank $date $time $command"
+    $command = Format-FzfUnifiedAnsiText -Text '{1}' -Sgr $Colors['Command']
+    return "$rank $command"
 }
 
 function Format-FzfUnifiedHistoryRow {
@@ -467,11 +519,7 @@ function Format-FzfUnifiedHistoryRow {
     )
 
     $format = Get-FzfUnifiedHistoryRowFormat -RankWidth $RankWidth -Colors $Colors
-    $timestamp = '-'
-    if ($null -ne $Entry.Timestamp) {
-        try { $timestamp = [datetime]$Entry.Timestamp } catch {}
-    }
-    return $format -f $Entry.Rank, $timestamp, $Entry.Command
+    return $format -f $Entry.Rank, $Entry.Command
 }
 
 function Invoke-FzfUnifiedHistory {
@@ -507,21 +555,12 @@ function Invoke-FzfUnifiedHistory {
         }
     }
 
-    $timestamps = [hashtable]::new([StringComparer]::Ordinal)
-    foreach ($item in @(Get-History -ErrorAction SilentlyContinue)) {
-        if ([string]::IsNullOrEmpty($item.CommandLine)) {
-            continue
-        }
-        $timestamps[$item.CommandLine] = $item.StartExecutionTime
-    }
-
     $commands = Get-FzfUnifiedHistoryCommands -Lines $historyLines.ToArray()
     if (-not $commands.Length) { return }
     $format = Get-FzfUnifiedHistoryRowFormat -RankWidth ($commands.Length.ToString().Length) -Colors (Get-FzfUnifiedThemeColors)
     $rows = [string[]]::new($commands.Length)
     for ($i = 0; $i -lt $commands.Length; $i++) {
-        $command = $commands[$i]
-        $rows[$i] = $format -f ($i + 1), ($timestamps[$command] ?? '-'), $command
+        $rows[$i] = $format -f ($i + 1), $commands[$i]
     }
 
     # Prefill the picker with the current buffer, flattened to a single line,
@@ -623,6 +662,196 @@ function Invoke-FzfUnifiedHistory {
 # Files and directories
 # ---------------------------------------------------------------------------
 
+function Find-FzfUnifiedPathToken {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string]$Buffer,
+        [int]$Cursor
+    )
+
+    if ($Cursor -le 0 -or [string]::IsNullOrWhiteSpace($Buffer)) { return $null }
+    $prefix = $Buffer.Substring(0, [math]::Min($Cursor, $Buffer.Length))
+    $match = [regex]::Match($prefix, '(?<token>[^\s]+)$')
+    if (-not $match.Success) { return $null }
+    $raw = $match.Value
+    $token = $raw
+    if ($token.Length -ge 2 -and (($token.StartsWith("'") -and $token.EndsWith("'")) -or ($token.StartsWith('"') -and $token.EndsWith('"')))) {
+        $token = $token.Substring(1, $token.Length - 2)
+    }
+    if ([string]::IsNullOrEmpty($token)) { return $null }
+    return [pscustomobject]@{
+        Token  = $token
+        Start  = $match.Index
+        Length = $raw.Length
+    }
+}
+
+function ConvertTo-FzfUnifiedPathToken {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string]$Buffer,
+        [int]$Cursor
+    )
+
+    $found = Find-FzfUnifiedPathToken -Buffer $Buffer -Cursor $Cursor
+    if ($null -eq $found) { return $null }
+
+    # Only path-like tokens steer the picker: a bare word such as "bat" is a
+    # command name, not a path filter, and must not prefilter the file list.
+    $token = $found.Token
+    if ($token -notmatch '[\\/]' -and $token -notin @('.', '..', '~')) { return $null }
+
+    # Keep the separators as typed: picker rows are produced with forward
+    # slashes, so rewriting '/' to '\' would make the query match nothing.
+    return $token
+}
+
+function Get-FzfUnifiedPathQuery {
+    [CmdletBinding()]
+    param()
+
+    try {
+        $buffer = ''
+        $cursor = 0
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$buffer, [ref]$cursor)
+    } catch {
+        return $null
+    }
+
+    return ConvertTo-FzfUnifiedPathToken -Buffer $buffer -Cursor $cursor
+}
+
+
+function Expand-FzfUnifiedTilde {
+    param([AllowNull()][string]$Path)
+
+    if ([string]::IsNullOrEmpty($Path)) { return $Path }
+    if ($Path -eq '~') { return $HOME }
+    if ($Path.StartsWith('~/') -or $Path.StartsWith('~\')) {
+        return (Join-Path $HOME $Path.Substring(2))
+    }
+    return $Path
+}
+
+function Resolve-FzfUnifiedWalkerRoot {
+    param([string]$PathQuery)
+
+    if ([string]::IsNullOrWhiteSpace($PathQuery)) { return $null }
+    $candidate = (Expand-FzfUnifiedTilde -Path $PathQuery) -replace '/', '\'
+    if ($candidate -notmatch '[\\/]') { return $null }
+
+    $root = $candidate
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        $root = Split-Path -Parent $candidate
+    }
+    if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) { return $null }
+
+    $resolvedRoot = (Resolve-Path -LiteralPath $root).Path
+    try {
+        $current = (Get-Location).ProviderPath
+        $relative = [System.IO.Path]::GetRelativePath($current, $resolvedRoot)
+        if ($relative -eq '.') { return '.' }
+        if ($relative -notmatch '^\.\.') { return $relative.Replace('\', '/') }
+    } catch {
+        # Keep an absolute root when the current provider is not a local filesystem.
+    }
+    return $resolvedRoot
+}
+
+function Get-FzfUnifiedScopedPickerInput {
+    param([string]$WalkerRoot)
+
+    if ([string]::IsNullOrWhiteSpace($WalkerRoot)) { return $null }
+    $fd = $ExecutionContext.InvokeCommand.GetCommand('fd', [System.Management.Automation.CommandTypes]::Application)
+    if ($null -eq $fd) { return $null }
+
+    $common = @(
+        '--base-directory', $WalkerRoot
+        '--hidden'
+        '--follow'
+        '--exclude', '.git'
+        '--exclude', 'node_modules'
+        '--exclude', 'target'
+        '--exclude', 'dist'
+        '--exclude', 'build'
+        '--path-separator', '/'
+        '.'
+    )
+    $files = @(& $fd.Source '--type' 'f' @common 2>$null)
+    $directories = @(& $fd.Source '--type' 'd' @common 2>$null)
+    if ($LASTEXITCODE -ne 0 -and $files.Count -eq 0 -and $directories.Count -eq 0) { return $null }
+    $prefix = ($WalkerRoot.TrimEnd([char[]]@('/', '\')) -replace '\\', '/')
+    if ([string]::IsNullOrEmpty($prefix)) { $prefix = '.' }
+    return [string[]]($files + $directories | ForEach-Object { "$prefix/$($_ -replace '^\./', '')" })
+}
+
+function Get-FzfUnifiedListingCommand {
+    [CmdletBinding()]
+    param()
+
+    $fd = $ExecutionContext.InvokeCommand.GetCommand('fd', [System.Management.Automation.CommandTypes]::Application)
+    if ($null -eq $fd -or [string]::IsNullOrEmpty($fd.Source)) { return $null }
+    $exe = ($fd.Source -replace "'", "''")
+    $parts = @(
+        "& '$exe'"
+        '--hidden'
+        '--follow'
+        '--exclude', '.git'
+        '--exclude', 'node_modules'
+        '--exclude', 'target'
+        '--exclude', 'dist'
+        '--exclude', 'build'
+        '--exclude', 'AppData'
+        '--path-separator', '/'
+    )
+    return ($parts -join ' ')
+}
+
+function Get-FzfUnifiedFileArguments {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string]$PathQuery,
+        [AllowNull()]
+        [string]$WalkerRoot,
+        [AllowNull()]
+        [string]$ListingCommand,
+        [switch]$Scoped
+    )
+
+    $arguments = @(Get-FzfUnifiedDefaultArguments)
+    $arguments += '--scheme=path'
+    if ($PathQuery) { $arguments += '--query', $PathQuery }
+    $arguments += "--height=$($script:Settings['PickerHeight'])"
+
+    if ($Scoped) {
+        # Scoped rows already carry '/', so the query stays as typed and the
+        # walker must stay out: its rows would duplicate the same tree with '\'.
+        return $arguments
+    }
+
+    if ($ListingCommand) {
+        # fzf's built-in walker prints '\' on Windows; a reload command lets fd
+        # stream the same tree asynchronously with '/' separators instead.
+        # Input is still redirected (empty) so the walker stays disabled.
+        $arguments += '--bind', "start:reload($ListingCommand)"
+        return $arguments
+    }
+
+    # No fd: the walker is the only listing source; its rows use '\', so a '/'
+    # query cannot match them and must be rewritten for this degraded path.
+    $arguments += '--walker-skip=.git,node_modules,target,dist,build,AppData'
+    if ($WalkerRoot) { $arguments += '--walker-root', $WalkerRoot }
+    $queryIndex = [array]::IndexOf([array]$arguments, '--query')
+    if ($queryIndex -ge 0 -and $queryIndex + 1 -lt $arguments.Count) {
+        $arguments[$queryIndex + 1] = ([string]$arguments[$queryIndex + 1]).Replace('/', '\')
+    }
+    $arguments += '--walker=file,dir,hidden'
+    return $arguments
+}
+
 function Invoke-FzfUnifiedFiles {
     [CmdletBinding()]
     param()
@@ -630,17 +859,24 @@ function Invoke-FzfUnifiedFiles {
     # Pass fzf's temporary file, keeping arbitrary names out of the shell command.
     $preview = "$(Get-FzfUnifiedPreviewCommand) -SelectionFile {f}"
 
-    $arguments = @(Get-FzfUnifiedDefaultArguments)
-    $arguments += '--walker=file,dir,follow,hidden'
-    $arguments += '--walker-skip=.git,node_modules,target,dist,build'
-    $arguments += "--height=$($script:Settings['PickerHeight'])"
+    $pathQuery = Get-FzfUnifiedPathQuery
+    $walkerRoot = Resolve-FzfUnifiedWalkerRoot -PathQuery $pathQuery
+    $walkerInput = Get-FzfUnifiedScopedPickerInput -WalkerRoot $walkerRoot
+    $listingCommand = if ($walkerInput) { $null } else { Get-FzfUnifiedListingCommand }
+    $arguments = @(Get-FzfUnifiedFileArguments -PathQuery $pathQuery -WalkerRoot $walkerRoot -ListingCommand $listingCommand -Scoped:([bool]$walkerInput))
     $arguments += '--preview', $preview
-    $arguments += "--preview-window=$($script:Settings['PreviewWindow'])"
-    $arguments += '--bind', 'ctrl-/:change-preview-window(right,60%,border-left|down,60%,border-top|hidden|)'
-
+    $promptState = Get-FzfUnifiedPromptState
     Invoke-FzfUnifiedPromptPrepare
     try {
-        $result = Invoke-FzfUnifiedProcessCore -Arguments $arguments -NoRedirectInput
+        if ($walkerInput) {
+            $result = Invoke-FzfUnifiedProcessCore -Arguments $arguments -InputLines $walkerInput
+        } elseif ($listingCommand) {
+            # An empty redirected stdin keeps the walker off while start:reload
+            # streams the same listing with '/'.
+            $result = Invoke-FzfUnifiedProcessCore -Arguments $arguments -InputLines @()
+        } else {
+            $result = Invoke-FzfUnifiedProcessCore -Arguments $arguments -NoRedirectInput
+        }
         if ($result.ExitCode -ne 0 -or $result.Lines.Count -eq 0) {
             return
         }
@@ -655,15 +891,22 @@ function Invoke-FzfUnifiedFiles {
             $buffer = ''
             $cursor = 0
             [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$buffer, [ref]$cursor)
-            if ($cursor -lt $buffer.Length -and -not [char]::IsWhiteSpace($buffer[$cursor])) {
-                $insertText += ' '
+            # Ctrl-T on a typed path token replaces that token; appending the
+            # selection would duplicate the directory that was just searched.
+            $token = Find-FzfUnifiedPathToken -Buffer $buffer -Cursor $cursor
+            if ($null -ne $token -and $token.Token -match '[\\/]') {
+                [Microsoft.PowerShell.PSConsoleReadLine]::Replace($token.Start, $token.Length, $insertText)
+            } else {
+                if ($cursor -lt $buffer.Length -and -not [char]::IsWhiteSpace($buffer[$cursor])) {
+                    $insertText += ' '
+                }
+                [Microsoft.PowerShell.PSConsoleReadLine]::Insert($insertText)
             }
-            [Microsoft.PowerShell.PSConsoleReadLine]::Insert($insertText)
         } catch {
             # PSReadLine is unavailable outside an interactive host.
         }
     } finally {
-        Invoke-FzfUnifiedPromptRestore
+        Invoke-FzfUnifiedPromptRestore -BeforePicker $promptState.BeforePicker -InputRows $promptState.InputRows
     }
 }
 

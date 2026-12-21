@@ -46,6 +46,7 @@ function ConvertTo-FzfUnifiedCompletionRows {
         if ($target.Length -ge 2 -and $target.StartsWith("'") -and $target.EndsWith("'")) {
             $target = $target.Substring(1, $target.Length - 2).Replace("''", "'")
         }
+        $target = ConvertTo-FzfUnifiedForwardSlashPath -Path $target
         $hex = [Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes($target))
         $rows[$i] = "$display`t$i`t$hex"
     }
@@ -55,7 +56,7 @@ function ConvertTo-FzfUnifiedCompletionRows {
 function Select-FzfUnifiedCompletion {
     param($Candidates)
 
-    if ($Candidates.Count -eq 1) { return $Candidates[0].CompletionText }
+    if ($Candidates.Count -eq 1) { return ConvertTo-FzfUnifiedCompletionText -Text $Candidates[0].CompletionText }
     $rows = ConvertTo-FzfUnifiedCompletionRows -Candidates $Candidates
     $arguments = @(Get-FzfUnifiedDefaultArguments)
     $arguments += @(
@@ -77,9 +78,10 @@ function Select-FzfUnifiedCompletion {
     }
     if ($result.ExitCode -eq 0 -and $result.Lines.Count -and $result.Lines[0] -match '^[^\t]*\t(\d+)\t') {
         $index = [int]$Matches[1]
-        if ($index -lt $Candidates.Count) { return $Candidates[$index].CompletionText }
+        if ($index -lt $Candidates.Count) { return ConvertTo-FzfUnifiedCompletionText -Text $Candidates[$index].CompletionText }
     }
 }
+
 
 function Invoke-FzfUnifiedCompletion {
     [CmdletBinding()]
