@@ -9,6 +9,15 @@ exclude = [
   "**/__pycache__",
 ]
 
+# Yazi's built-in Windows `edit` opener is `code` (VS Code); use Neovim there.
+# The user `[opener]` table replaces the preset list wholesale, so keep the
+# Unix entry alongside the Windows one.
+[opener]
+edit = [
+  { run = '${EDITOR:-vi} %s', desc = '$EDITOR', for = "unix", block = true },
+  { run = 'nvim %s', desc = 'Neovim', for = "windows", block = true },
+]
+
 [[plugin.prepend_fetchers]]
 url = "*"
 run = "git"
