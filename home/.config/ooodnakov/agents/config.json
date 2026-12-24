@@ -116,6 +116,15 @@
       "extra_text_file": "home/.config/ooodnakov/agents/extras/omp.md"
     },
     {
+      "name": "Oh My Pi Shared Rules",
+      "agents": ["omp"],
+      "format": "markdown",
+      "default_paths": ["~/.omp/agent/RULES.md"],
+      "extra_text_file": "home/.config/ooodnakov/agents/extras/omp-rules.md",
+      "extra_only": true,
+      "create_if_dir_exists": "~/.omp/agent"
+    },
+    {
       "name": "Command Code",
       "agents": ["command-code"],
       "format": "json",
