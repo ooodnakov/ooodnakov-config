@@ -897,3 +897,30 @@ def test_incomplete_kdf_in_token_response_falls_back_to_prelogin(
     )
     assert any(path.endswith("/accounts/prelogin") for _, path, _ in srv.requests)
     assert bw_cli.status()["status"] == "unlocked"
+
+
+def test_http_request_sends_bitwarden_client_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_headers: dict[str, str] = {}
+
+    class _FakeResponse:
+        status = 200
+
+        def read(self) -> bytes:
+            return b"{}"
+
+        def __enter__(self) -> _FakeResponse:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+    def fake_urlopen(req: bw_cli.urllib.request.Request, timeout: int, context: object) -> _FakeResponse:
+        captured_headers.update({k.lower(): v for k, v in req.header_items()})
+        return _FakeResponse()
+
+    monkeypatch.setattr(bw_cli.urllib.request, "urlopen", fake_urlopen)
+    status_code, payload = bw_cli._http_request("GET", "https://vault.example/api/sync")
+    assert status_code == 200
+    assert payload == {}
+    assert captured_headers["bitwarden-client-name"] == "cli"
+    assert captured_headers["bitwarden-client-version"] == bw_cli._CLIENT_VERSION

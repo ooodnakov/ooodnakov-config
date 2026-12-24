@@ -52,6 +52,8 @@ SESSION_RELATIVE_PATH = Path(".config/ooodnakov/local/bw-session")
 REFERENCE_PREFIX = "bw://item/"
 _TOKEN_EXPIRY_LEEWAY_SECONDS = 60
 _USER_AGENT = "oooconf-bitwarden-client/1.0"
+_CLIENT_NAME = "cli"
+_CLIENT_VERSION = "2026.10.1"
 
 _OFFICIAL_CLOUD_ENDPOINTS: dict[str, tuple[str, str]] = {
     "vault.bitwarden.com": ("https://identity.bitwarden.com", "https://api.bitwarden.com"),
@@ -192,6 +194,8 @@ def _http_request(
     req_headers: dict[str, str] = {
         "User-Agent": _USER_AGENT,
         "Accept": "application/json",
+        "Bitwarden-Client-Name": _CLIENT_NAME,
+        "Bitwarden-Client-Version": _CLIENT_VERSION,
     }
     if headers:
         req_headers.update(headers)
