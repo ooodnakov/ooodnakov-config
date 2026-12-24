@@ -49,8 +49,8 @@ window-decoration = server
 # `global:` shortcuts are macOS-only; Linux keeps an in-window fallback.
 quick-terminal-position = top
 quick-terminal-size = 30%
-keybind = global:cmd+grave_accent=toggle_quick_terminal
-keybind = alt+grave_accent=toggle_quick_terminal
+keybind = global:cmd+apostrophe=toggle_quick_terminal
+# keybind = alt+grave_accent=toggle_quick_terminal
 
 # --- Notifications -------------------------------------------------------
 # Notify when a long command finishes while the surface is unfocused (1.3+).
