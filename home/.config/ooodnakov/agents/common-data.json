@@ -1,5 +1,12 @@
 {
   "mcp_servers": {
+    "codegraph": {
+      "agents": ["omp"],
+      "args": ["serve", "--mcp", "--no-telemetry"],
+      "command": "codegraph",
+      "description": "local code navigation and impact analysis in indexed repositories",
+      "type": "stdio"
+    },
     "context7": {
       "description": "documentation search and code examples for thousands of libraries",
       "headers": {

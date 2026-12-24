@@ -33,6 +33,8 @@ oooconf agents install-scripts-build
 
 Edit shared rules in `common-text.md` and run `oooconf agents sync` to update global instructions. Keep the root `AGENTS.md` project-specific so agents loading both files see the policy once.
 
+In indexed projects the shared policy directs agents to CodeGraph via MCP or the CLI. Pass the resulting paths and relationships to delegated agents. OMP task subagents receive their own short guidance via `RULES.md` because they do not inherit `AGENTS.md`. `oooconf agents sync --agents omp` registers `codegraph serve --mcp --no-telemetry` using `PATH`. Other clients can use an existing MCP installation or `codegraph explore`. Sync does not initialize project indexes or replace installer-managed CodeGraph blocks outside the oooconf markers.
+
 The shared AGENTS policy snippets are configured in:
 
 - `home/.config/ooodnakov/agents/config.json`

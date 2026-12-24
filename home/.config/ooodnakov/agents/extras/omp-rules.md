@@ -5,3 +5,5 @@
 - Return only the matches and excerpts needed for the next decision. Preserve relevant errors and diagnostics. Check exit codes and result content, not just tool status.
 - Diagnose failures before retrying. Never repeat an unchanged failing call. After two failed fetches of the same document, including different line ranges, use another source or report the gap.
 - Rely on completion notifications for background work. Do not poll or rerun commands just to retrieve output.
+
+- When delegated work in an indexed repo, reuse the supplied map. For missing cross-file context, ask `codegraph_explore` in English with symbols or paths and `maxFiles` 2–4. Fall back to native tools if unavailable or stale. Never create an index without permission.
