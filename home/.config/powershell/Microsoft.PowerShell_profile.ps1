@@ -961,3 +961,33 @@ if (Test-Path -LiteralPath $OoodnakovSshForward) {
     . $OoodnakovSshForward
 }
 Remove-Variable OoodnakovSshForward -ErrorAction SilentlyContinue
+
+# >>> tern-orchestration omp >>>
+function global:omp {
+    if ($env:TERN_PANE -and $env:TERN_ORCH_CLI -and $env:TERN_ORCH_TSP_WRAPPED -ne '1' -and $env:TERN_TSP -ne '0' -and $env:PI_TUI_NATIVE -ne '0') {
+        $shim = Join-Path (Split-Path (Split-Path $env:TERN_ORCH_CLI -Parent) -Parent) 'shims\omp.cmd'
+        if (Test-Path -LiteralPath $shim) {
+            if (($args -contains '') -or ($args -match '["&|<>^()%!\r\n]') -or ($args -match '\s.*\\$')) {
+                [string[]]$shimArgs = $args -creplace '[^a-zA-Z0-9_=-]', '@' -replace '^$', '@'
+                $previous = $env:TERN_ORCH_OMP_ARGS
+                try {
+                    $env:TERN_ORCH_OMP_ARGS = ConvertTo-Json -InputObject ([string[]]$args) -Compress
+                    & $shim @shimArgs
+                } finally {
+                    $env:TERN_ORCH_OMP_ARGS = $previous
+                }
+            } else {
+                & $shim @args
+            }
+            return
+        }
+    }
+    $exe = Get-Command omp.exe -CommandType Application -All -ErrorAction Stop | Where-Object { $_.Source -notlike '*\shims\omp*' } | Select-Object -First 1
+    if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
+        [string[]]$nativeArgs = $args -replace '(\\*)"', '$1$1\"' -replace '^$', '""'
+        & $exe.Source @nativeArgs
+    } else {
+        & $exe.Source @args
+    }
+}
+# <<< tern-orchestration omp <<<
