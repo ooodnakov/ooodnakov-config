@@ -9,7 +9,8 @@
 
 ## Evidence and tools
 
-- Start with local evidence, existing code and project docs. Verify unfamiliar, changing or consequential details against version-appropriate primary sources. Use Context7 selectively. Cite sources when useful or requested and distinguish findings from assumptions.
+- Start with local evidence, existing code and project docs. Verify unfamiliar, changing or consequential details against version-appropriate primary sources. Cite sources when useful or requested and distinguish findings from assumptions.
+- **Exa:** Use `web_search_exa` first for general web research and `web_fetch_exa` to read relevant public pages. Fall back to built-in web search if Exa is unavailable or results are insufficient. Prefer Context7 for library documentation and dedicated tools for supported sites.
 - Keep searches and output focused. Check results and exit codes. Reuse installed tools and keep shared scripts portable.
 - **CodeGraph:** For unfamiliar architecture, execution flows or cross-file impact in indexed repositories (`.codegraph/`), use `codegraph_explore` (with the client’s prefix) or `codegraph explore "query" --max-files 3`. Ask in English with symbols or paths; limit `maxFiles` to 2–4. Share relevant paths and relationships with delegated agents. For literals use direct search; for exact references or refactors use LSP. Fall back to native tools if unavailable, stale or irrelevant. Never initialize an index without permission.
 - Find files with `fd` or `rg --files`, search with `rg -n -C 3 -- 'pattern' path` and read ranges with `bat -p --paging=never -r 20:60 -- file`. Prefer `jq` for JSON, `yq` for YAML and `sd` for targeted replacements when installed.
