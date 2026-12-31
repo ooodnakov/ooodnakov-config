@@ -12,7 +12,8 @@
 
 ## Evidence and tools
 
-- Start with local evidence, existing code and project docs. Verify unfamiliar, changing or consequential details against version-appropriate primary sources. Use Context7 selectively. Cite sources when useful or requested and distinguish findings from assumptions.
+- Start with local evidence, existing code and project docs. Verify unfamiliar, changing or consequential details against version-appropriate primary sources. Cite sources when useful or requested and distinguish findings from assumptions.
+- **Exa:** Use `web_search_exa` first for general web research and `web_fetch_exa` to read relevant public pages. Fall back to built-in web search if Exa is unavailable or results are insufficient. Prefer Context7 for library documentation and dedicated tools for supported sites.
 - Keep searches and output focused. Check results and exit codes. Reuse installed tools and keep shared scripts portable.
 - **CodeGraph:** For unfamiliar architecture, execution flows or cross-file impact in indexed repositories (`.codegraph/`), use `codegraph_explore` (with the client’s prefix) or `codegraph explore "query" --max-files 3`. Ask in English with symbols or paths; limit `maxFiles` to 2–4. Share relevant paths and relationships with delegated agents. For literals use direct search; for exact references or refactors use LSP. Fall back to native tools if unavailable, stale or irrelevant. Never initialize an index without permission.
 - Find files with `fd` or `rg --files`, search with `rg -n -C 3 -- 'pattern' path` and read ranges with `bat -p --paging=never -r 20:60 -- file`. Prefer `jq` for JSON, `yq` for YAML and `sd` for targeted replacements when installed.
@@ -23,6 +24,17 @@
 
 - Use coreutils by default without checking availability (`cat`, `grep`, `head`, `tail`, `cut`, `wc`, `uniq`, `tr`, `df`, `du`, `sed`, `awk`, `xargs`, `find`). Non-interactive shells skip PSReadLine rewrites. Use `.exe` (`ls.exe`, `sort.exe`, `cp.exe`, `mv.exe`, `rm.exe`, `mkdir.exe`, `tee.exe`, `pwd.exe`, `echo.exe`) when a built-in PowerShell alias shadows the intended application.
 - Use `Get-Content -LiteralPath $path -Raw` for a single string or as a fallback. Keep object pipelines and filesystem changes in native PowerShell.
+
+### GitHub CLI (remote repositories)
+
+- Use `gh` for reading remote GitHub repos (file contents, trees, README, issues, PRs, commits) instead of scraping web pages. Check auth first with `gh auth status`; authenticated `gh` also covers private repos and higher rate limits.
+- Raw file at default branch: `gh api repos/OWNER/REPO/contents/PATH -H "Accept: application/vnd.github.raw+json"`. Add a branch/ref with `?ref=BRANCH` on the path. Without the raw Accept header the response is JSON with base64 `content`.
+- README: `gh api repos/OWNER/REPO/readme -H "Accept: application/vnd.github.raw+json"`.
+- Directory listing / file tree: `gh api repos/OWNER/REPO/contents/PATH` (JSON entries) or full recursive tree: `gh api "repos/OWNER/REPO/git/trees/BRANCH?recursive=1"`.
+- Search inside a repo or across GitHub: `gh search code "query" --repo OWNER/REPO`, `gh search repos "query"`.
+- Issues/PRs/commits: `gh issue view N -R OWNER/REPO`, `gh pr view N -R OWNER/REPO --comments`, `gh api "repos/OWNER/REPO/commits?path=PATH&per_page=5"`. Use `gh api --paginate` for multi-page list endpoints.
+- Need many files or local reads? Shallow clone instead of many API calls: `gh repo clone OWNER/REPO -- --depth 1`.
+- Quote paths, queries and headers in PowerShell; `?` in URLs must be quoted or escaped.
 
 ## Change and verify
 

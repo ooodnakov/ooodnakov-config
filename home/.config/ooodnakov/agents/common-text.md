@@ -22,6 +22,17 @@
 - Use coreutils by default without checking availability (`cat`, `grep`, `head`, `tail`, `cut`, `wc`, `uniq`, `tr`, `df`, `du`, `sed`, `awk`, `xargs`, `find`). Non-interactive shells skip PSReadLine rewrites. Use `.exe` (`ls.exe`, `sort.exe`, `cp.exe`, `mv.exe`, `rm.exe`, `mkdir.exe`, `tee.exe`, `pwd.exe`, `echo.exe`) when a built-in PowerShell alias shadows the intended application.
 - Use `Get-Content -LiteralPath $path -Raw` for a single string or as a fallback. Keep object pipelines and filesystem changes in native PowerShell.
 
+### GitHub CLI (remote repositories)
+
+- Use `gh` for reading remote GitHub repos (file contents, trees, README, issues, PRs, commits) instead of scraping web pages. Check auth first with `gh auth status`; authenticated `gh` also covers private repos and higher rate limits.
+- Raw file at default branch: `gh api repos/OWNER/REPO/contents/PATH -H "Accept: application/vnd.github.raw+json"`. Add a branch/ref with `?ref=BRANCH` on the path. Without the raw Accept header the response is JSON with base64 `content`.
+- README: `gh api repos/OWNER/REPO/readme -H "Accept: application/vnd.github.raw+json"`.
+- Directory listing / file tree: `gh api repos/OWNER/REPO/contents/PATH` (JSON entries) or full recursive tree: `gh api "repos/OWNER/REPO/git/trees/BRANCH?recursive=1"`.
+- Search inside a repo or across GitHub: `gh search code "query" --repo OWNER/REPO`, `gh search repos "query"`.
+- Issues/PRs/commits: `gh issue view N -R OWNER/REPO`, `gh pr view N -R OWNER/REPO --comments`, `gh api "repos/OWNER/REPO/commits?path=PATH&per_page=5"`. Use `gh api --paginate` for multi-page list endpoints.
+- Need many files or local reads? Shallow clone instead of many API calls: `gh repo clone OWNER/REPO -- --depth 1`.
+- Quote paths, queries and headers in PowerShell; `?` in URLs must be quoted or escaped.
+
 ## Change and verify
 
 - Make the smallest complete change. Reuse existing abstractions, preserve compatibility and avoid unrelated refactors or dependencies. Explain non-obvious constraints in comments.
